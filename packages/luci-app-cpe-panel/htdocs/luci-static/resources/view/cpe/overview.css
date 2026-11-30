@@ -1202,6 +1202,44 @@ a.cpe-flow-node:focus {
 
 .cpe-flow-link.is-offline { stroke: #b8bdc5; }
 
+.cpe-mwan-flow__router .cpe-flow-node__icon,
+.cpe-mwan-flow .cpe-mwan-flow__router .cpe-flow-node.is-offline .cpe-flow-node__icon,
+.cpe-mwan-flow .cpe-mwan-flow__router .cpe-flow-node.is-unknown .cpe-flow-node__icon {
+	background: transparent;
+	border: 0;
+	border-radius: 0;
+	height: 88px;
+	width: 130px;
+}
+
+.cpe-router-photo {
+	display: block;
+	height: 100%;
+	object-fit: contain;
+	width: 100%;
+}
+
+@media (min-width: 769px) {
+	.cpe-mwan-flow__router .cpe-flow-node { height: 88px; }
+	.cpe-mwan-flow__router .cpe-flow-node__label { top: 100px; }
+	.cpe-mwan-flow__router .cpe-flow-node strong { top: 118px; }
+	.cpe-mwan-flow__router .cpe-flow-node em { top: 139px; }
+}
+
+@media (max-width: 768px) {
+	.cpe-mwan-flow__router .cpe-flow-node {
+		column-gap: 10px;
+		grid-template-columns: 90px minmax(0, 1fr);
+	}
+
+	.cpe-mwan-flow__router .cpe-flow-node__icon,
+	.cpe-mwan-flow .cpe-mwan-flow__router .cpe-flow-node.is-offline .cpe-flow-node__icon,
+	.cpe-mwan-flow .cpe-mwan-flow__router .cpe-flow-node.is-unknown .cpe-flow-node__icon {
+		height: 60px;
+		width: 90px;
+	}
+}
+
 @keyframes cpe-link-flow {
 	to { stroke-dashoffset: -18; }
 }

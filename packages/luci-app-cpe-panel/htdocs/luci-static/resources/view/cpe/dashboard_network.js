@@ -13,7 +13,7 @@ function ensureStylesheet() {
 	const link = document.createElement('link');
 	link.id = 'cpe-overview-styles';
 	link.rel = 'stylesheet';
-	link.href = L.resource('view/cpe/overview.css') + '?v=20261130';
+	link.href = L.resource('view/cpe/overview.css') + '?v=20261130-2';
 	document.head.appendChild(link);
 }
 
@@ -670,7 +670,9 @@ return view.extend({
 			attributes.href = L.url.apply(L, path);
 
 		return E(path ? 'a' : 'div', attributes, [
-			E('span', { 'class': 'cpe-flow-node__icon' }, [ icon(iconName) ]),
+			E('span', { 'class': 'cpe-flow-node__icon' }, [ iconName === 'router'
+				? E('img', { 'class': 'cpe-router-photo', 'src': L.resource('view/cpe/router-photo.png'), 'alt': '' })
+				: icon(iconName) ]),
 			E('span', { 'class': 'cpe-flow-node__label' }, [ label ]),
 			E('strong', {}, [ value ]),
 			E('em', {}, [ detail ])
