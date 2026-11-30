@@ -1184,6 +1184,33 @@ a.cpe-flow-node:focus {
 	stroke: #c7c7cc;
 }
 
+/* Moving dashes indicate an online connection, not measured traffic. */
+.cpe-flow-link,
+.cpe-flow-link.is-active,
+.cpe-flow-link.is-online,
+.cpe-flow-link.is-offline,
+.cpe-flow-link.is-unknown {
+	stroke-width: 3;
+	stroke-dasharray: 9 9;
+}
+
+.cpe-flow-link.is-online,
+.cpe-flow-link.is-active {
+	stroke: #27a85b;
+	animation: cpe-link-flow 1.2s linear infinite;
+}
+
+.cpe-flow-link.is-offline { stroke: #b8bdc5; }
+
+@keyframes cpe-link-flow {
+	to { stroke-dashoffset: -18; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.cpe-flow-link.is-online,
+	.cpe-flow-link.is-active { animation: none; }
+}
+
 .cpe-badge.is-error {
 	background: #fff2f1;
 	color: #c9342d;
