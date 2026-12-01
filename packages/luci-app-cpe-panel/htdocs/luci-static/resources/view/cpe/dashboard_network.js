@@ -13,7 +13,7 @@ function ensureStylesheet() {
 	const link = document.createElement('link');
 	link.id = 'cpe-overview-styles';
 	link.rel = 'stylesheet';
-	link.href = L.resource('view/cpe/overview.css') + '?v=20261119';
+	link.href = L.resource('view/cpe/overview.css') + '?v=20261130-2';
 	document.head.appendChild(link);
 }
 
@@ -670,7 +670,9 @@ return view.extend({
 			attributes.href = L.url.apply(L, path);
 
 		return E(path ? 'a' : 'div', attributes, [
-			E('span', { 'class': 'cpe-flow-node__icon' }, [ icon(iconName) ]),
+			E('span', { 'class': 'cpe-flow-node__icon' }, [ iconName === 'router'
+				? E('img', { 'class': 'cpe-router-photo', 'src': L.resource('view/cpe/router-photo.png'), 'alt': '' })
+				: icon(iconName) ]),
 			E('span', { 'class': 'cpe-flow-node__label' }, [ label ]),
 			E('strong', {}, [ value ]),
 			E('em', {}, [ detail ])
@@ -739,11 +741,12 @@ return view.extend({
 		const sources = routes.map(box);
 		const device = box(router);
 		const outputs = clients.map(box);
-		const leftBusX = (sources[0].right + device.left) / 2;
-		const rightBusX = (device.right + outputs[0].left) / 2;
 		const routerY = device.centerY;
 		const paths = [];
-		const addPath = (d, state) => {
+		const addCurve = (x1, y1, x2, y2, state) => {
+			const midX = (x1 + x2) / 2;
+			const d = 'M ' + x1 + ' ' + y1 + ' C ' + midX + ' ' + y1 + ', ' +
+				midX + ' ' + y2 + ', ' + x2 + ' ' + y2;
 			paths.push(svgNode('path', { 'class': 'cpe-flow-link ' + state, 'd': d }));
 		};
 
@@ -753,27 +756,14 @@ return view.extend({
 				? 'is-active'
 				: route.classList.contains('is-unknown') ? 'is-unknown'
 				: route.classList.contains('is-online') ? 'is-online' : 'is-offline';
-			addPath('M' + source.right + ' ' + source.centerY + ' H' + leftBusX, state);
+			addCurve(source.right, source.centerY, device.left, routerY, state);
 		});
 
-		if (sources.length > 1)
-			addPath('M' + leftBusX + ' ' + sources[0].centerY + ' V' + sources[sources.length - 1].centerY, 'is-trunk');
-		const hasActiveRoute = routes.some((route) => route.classList.contains('is-active'));
-		const online = routes.some((route) =>
-			route.classList.contains('is-online') || route.classList.contains('is-active'));
-		addPath('M' + leftBusX + ' ' + routerY + ' H' + device.left, hasActiveRoute ? 'is-active' : online ? 'is-online' : 'is-offline');
-
-		if (outputs.length > 1)
-			addPath('M' + rightBusX + ' ' + outputs[0].centerY + ' V' + outputs[outputs.length - 1].centerY, 'is-trunk');
-		const clientCounts = clients.map((node) => {
-			const countNode = node.querySelector('strong');
-			return Number.parseInt(countNode ? countNode.textContent : '0', 10) || 0;
-		});
-		const hasClients = clientCounts.some((count) => count > 0);
-		addPath('M' + device.right + ' ' + routerY + ' H' + rightBusX, hasClients ? 'is-active' : 'is-offline');
 		outputs.forEach((output, index) => {
-			addPath('M' + rightBusX + ' ' + output.centerY + ' H' + output.left,
-				clientCounts[index] > 0 ? 'is-active' : 'is-offline');
+			const countNode = clients[index].querySelector('strong');
+			const count = Number.parseInt(countNode ? countNode.textContent : '0', 10) || 0;
+			addCurve(device.right, routerY, output.left, output.centerY,
+				count > 0 ? 'is-online' : 'is-offline');
 		});
 
 		svg.replaceChildren(...paths);

@@ -1184,6 +1184,71 @@ a.cpe-flow-node:focus {
 	stroke: #c7c7cc;
 }
 
+/* Moving dashes indicate an online connection, not measured traffic. */
+.cpe-flow-link,
+.cpe-flow-link.is-active,
+.cpe-flow-link.is-online,
+.cpe-flow-link.is-offline,
+.cpe-flow-link.is-unknown {
+	stroke-width: 3;
+	stroke-dasharray: 9 9;
+}
+
+.cpe-flow-link.is-online,
+.cpe-flow-link.is-active {
+	stroke: #27a85b;
+	animation: cpe-link-flow 1.2s linear infinite;
+}
+
+.cpe-flow-link.is-offline { stroke: #b8bdc5; }
+
+.cpe-mwan-flow__router .cpe-flow-node__icon,
+.cpe-mwan-flow .cpe-mwan-flow__router .cpe-flow-node.is-offline .cpe-flow-node__icon,
+.cpe-mwan-flow .cpe-mwan-flow__router .cpe-flow-node.is-unknown .cpe-flow-node__icon {
+	background: transparent;
+	border: 0;
+	border-radius: 0;
+	height: 88px;
+	width: 130px;
+}
+
+.cpe-router-photo {
+	display: block;
+	height: 100%;
+	object-fit: contain;
+	width: 100%;
+}
+
+@media (min-width: 769px) {
+	.cpe-mwan-flow__router .cpe-flow-node { height: 88px; }
+	.cpe-mwan-flow__router .cpe-flow-node__label { top: 100px; }
+	.cpe-mwan-flow__router .cpe-flow-node strong { top: 118px; }
+	.cpe-mwan-flow__router .cpe-flow-node em { top: 139px; }
+}
+
+@media (max-width: 768px) {
+	.cpe-mwan-flow__router .cpe-flow-node {
+		column-gap: 10px;
+		grid-template-columns: 90px minmax(0, 1fr);
+	}
+
+	.cpe-mwan-flow__router .cpe-flow-node__icon,
+	.cpe-mwan-flow .cpe-mwan-flow__router .cpe-flow-node.is-offline .cpe-flow-node__icon,
+	.cpe-mwan-flow .cpe-mwan-flow__router .cpe-flow-node.is-unknown .cpe-flow-node__icon {
+		height: 60px;
+		width: 90px;
+	}
+}
+
+@keyframes cpe-link-flow {
+	to { stroke-dashoffset: -18; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.cpe-flow-link.is-online,
+	.cpe-flow-link.is-active { animation: none; }
+}
+
 .cpe-badge.is-error {
 	background: #fff2f1;
 	color: #c9342d;
