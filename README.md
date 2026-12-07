@@ -49,6 +49,24 @@ build.sh                               # 从零构建脚本（固定 ImmortalWrt
 LICENSE                                # GPL-2.0-only
 ```
 
+### 完整复现说明
+
+本仓库不包含 ImmortalWrt 源码树；所有改动都以「补丁 + 文件拷贝」形式覆盖：
+
+| 改动 | 来源 | 由谁应用 |
+|---|---|---|
+| 板级 DTS `target/linux/ramips/dts/mt7621_melonpi-m21.dts` | 补丁 `board/0001` | `build.sh` |
+| image 定义 `target/linux/ramips/image/mt7621.mk`（`Device/melonpi-m21`、`IMAGE_SIZE 16064k`、`SUPPORTED_DEVICES`、`BOARD_NAME`） | 补丁 `board/0001` | `build.sh` |
+| `target/linux/ramips/mt7621/base-files/etc/board.d/02_network`（lan/wan 与默认 LAN 192.168.66.1） | 补丁 `board/0001` + `board/0002` | `build.sh` |
+| `target/linux/ramips/mt7621/base-files/lib/upgrade/platform.sh` | 补丁 `board/0001` | `build.sh` |
+| 默认 `etc/config/fstab`（anon_mount）与 `etc/uci-defaults/95-melonpi-dhcp`（DHCP 100–200） | 补丁 `board/0002` | `build.sh` |
+| LuCI 主题 `package/luci-theme-cpe` | `packages/luci-theme-cpe` | `build.sh` 拷贝 |
+| CPE 面板 `package/luci-app-cpe-panel`（前后端、rpcd、菜单、翻译） | `packages/luci-app-cpe-panel` | `build.sh` 拷贝 |
+| `.config` | `config/final.config` | `build.sh` 拷贝后 `make defconfig` |
+| feeds（含 QModem 固定 commit） | `config/feeds.conf` | `build.sh` |
+
+**已验证**：在临时目录从 `c4c69cfede` 干净检出，仅按 `build.sh` 的方式应用 `0001`、`0002` 并拷贝 `packages/` 与 `config/` 后，上述 27 个文件与本地验证过的工作树逐文件 `cmp` 一致（0 处差异）；两个补丁均可对上游该 commit 干净 `git apply`。仓库中未包含任何口令、密钥或个人路径。
+
 ## 构建
 
 ### 1. 安装依赖（Debian/Ubuntu，需要 sudo）

@@ -1,5 +1,5 @@
---- /mnt/c/Users/13223/Desktop/MelonPi-M21-firmware/config/melonpi-m21-16m-reference.config	2026-11-19 00:23:49.788363800 +0800
-+++ /home/ssj/immortalwrt-mt7621/.config	2026-11-19 15:08:43.389556019 +0800
+--- reference: melonpi-m21-16m-reference.config
++++ this-build: config/final.config
 @@ -74,6 +74,7 @@
  # CONFIG_TARGET_ramips_mt7621_DEVICE_asus_rt-ac57u-v1 is not set
  # CONFIG_TARGET_ramips_mt7621_DEVICE_asus_rt-ac65p is not set
