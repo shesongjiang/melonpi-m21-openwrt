@@ -88,7 +88,10 @@ log "配置 feeds（含第三方 QModem feed）"
 cp "$REPO_DIR/config/feeds.conf" "$SRC/feeds.conf"
 cd "$SRC"
 ./scripts/feeds update -a
-git -C feeds/qmodem fetch origin || true
+# scripts/feeds update 对 feed 做的是浅克隆（depth=1），固定 commit 不在浅历史里，
+# 必须先补全历史或按 SHA 取回，否则 checkout 会以 exit 128（reference is not a tree）失败。
+git -C feeds/qmodem fetch --unshallow 2>/dev/null || true
+git -C feeds/qmodem fetch origin "$QMODEM_COMMIT" 2>/dev/null || true
 git -C feeds/qmodem checkout --detach "$QMODEM_COMMIT"
 [ "$(git -C feeds/qmodem rev-parse HEAD)" = "$QMODEM_COMMIT" ] || die "QModem commit 不匹配"
 ./scripts/feeds update -i
