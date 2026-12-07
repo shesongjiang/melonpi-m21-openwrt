@@ -139,7 +139,7 @@
 &sdhci {
 	status = "okay";
 	bus-width = <1>;
-	mediatek,cd-poll;
+	/* TF CD: MT7621 G3/ND_CLE (GPIO43), native SD_CD in sdhci mode */
 };
 
 /delete-node/ &pcie;
