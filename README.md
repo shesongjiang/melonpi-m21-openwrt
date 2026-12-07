@@ -36,6 +36,7 @@ board/
   platform.sh                          # 修改后的 sysupgrade 脚本
   0001-ramips-add-melonpi-m21-support.patch  # 带 commit message 的完整补丁（可 git apply / git am）
   0002-melonpi-m21-defaults.patch      # 默认 LAN 192.168.66.1 / DHCP 100-200 / 通用自动挂载
+  0003-melonpi-m21-stable-mac.patch    # LAN/WAN MAC 稳定性修复（SPI NOR UID + uci-defaults）
   melonpi-m21-board.patch              # 纯 diff（不含邮件头）
   melonpi-m21.patch                    # 参考：qooke/openwrt 原始 16M/32M 双档补丁
 packages/
@@ -62,12 +63,13 @@ LICENSE                                # GPL-2.0-only
 | `target/linux/ramips/mt7621/base-files/etc/board.d/02_network`（lan/wan 与默认 LAN 192.168.66.1） | 补丁 `board/0001` + `board/0002` | `build.sh` |
 | `target/linux/ramips/mt7621/base-files/lib/upgrade/platform.sh` | 补丁 `board/0001` | `build.sh` |
 | 默认 `etc/config/fstab`（anon_mount）与 `etc/uci-defaults/95-melonpi-dhcp`（DHCP 100–200） | 补丁 `board/0002` | `build.sh` |
+| LAN/WAN MAC 稳定性：`etc/uci-defaults/96-melonpi-mac` + `patches-6.18/400-spi-nor-read-unique-id.patch` | 补丁 `board/0003` | `build.sh` |
 | LuCI 主题 `package/luci-theme-cpe` | `packages/luci-theme-cpe` | `build.sh` 拷贝 |
 | CPE 面板 `package/luci-app-cpe-panel`（前后端、rpcd、菜单、翻译） | `packages/luci-app-cpe-panel` | `build.sh` 拷贝 |
 | `.config` | `config/final.config` | `build.sh` 拷贝后 `make defconfig` |
 | feeds（含 QModem 固定 commit） | `config/feeds.conf` | `build.sh` |
 
-**已验证**：在临时目录从 `c4c69cfede` 干净检出，仅按 `build.sh` 的方式应用 `0001`、`0002` 并拷贝 `packages/` 与 `config/` 后，上述 27 个文件与本地验证过的工作树逐文件 `cmp` 一致（0 处差异）；两个补丁均可对上游该 commit 干净 `git apply`。仓库中未包含任何口令、密钥或个人路径。
+**已验证**：在临时目录从 `c4c69cfede` 干净检出，仅按 `build.sh` 的方式应用 `0001`、`0002`、`0003` 并拷贝 `packages/` 与 `config/` 后，上述文件与本地验证过的工作树逐文件 `cmp` 一致；三个补丁均可对上游该 commit 按 0001→0002→0003 顺序干净 `git apply`。仓库中未包含任何口令、密钥或个人路径。
 
 ## 构建
 
@@ -115,7 +117,7 @@ cd melonpi-m21-openwrt
 脚本会严格按以下顺序执行，任一步失败立即退出：
 
 1. `git clone` ImmortalWrt 并检出固定 commit `c4c69cfe`；
-2. `git apply` 板级补丁，并校验 `Device/melonpi-m21`、`IMAGE_SIZE := 16064k`、DTS 存在；
+2. `git apply` 板级补丁（`0001` → `0002` → `0003`），并校验 `Device/melonpi-m21`、`IMAGE_SIZE := 16064k`、DTS 与 MAC 兜底脚本存在；
 3. 写入 `feeds.conf`，`feeds update -a`，将 `feeds/qmodem` 固定到 `d28f330e` 后重建索引、`feeds install -a`；
 4. 复制 `luci-theme-cpe`、`luci-app-cpe-panel` 到 `package/`；
 5. 应用 `config/final.config`，`make defconfig`，校验 profile、关键包（含 USB 存储相关 kmod）与 board 元数据变量，拒绝 wpad/hostapd；
@@ -126,20 +128,29 @@ cd melonpi-m21-openwrt
 
 ## 预编译固件
 
-最新版本：`v1.6.2-20261207`（TF 卡 CD 修正：MT7621 G3/ND_CLE 原生 SD_CD）
+最新版本：`v1.6.3-20261208`（LAN/WAN MAC 稳定性修复：SPI NOR UID 派生本地管理 MAC）
 
 | 文件 | 大小 | SHA-256 |
 |---|---|---|
-| `immortalwrt-ramips-mt7621-melonpi-m21-squashfs-sysupgrade.bin` | 14,156,325 字节（约 13.5 MiB） | `0df688734c5f1478c1fc02dcf62c003543ce2833d8340d1806715ab5768a6648` |
+| `immortalwrt-ramips-mt7621-melonpi-m21-squashfs-sysupgrade.bin` | 14,746,140 字节（约 14.1 MiB） | `bab55f1e9a2af0f5d15ecb0a69d945c173d7330e43980c5643e7925fb04e6ecf` |
 
-- 内核：`6.18.60~cbfbdaf4542642d3afbc7d77f8147cb0-r1`（与 v1.1.0–v1.6.1 相同，DTS/UI 改动不影响内核哈希）
+- 内核：`6.18.60~cbfbdaf4542642d3afbc7d77f8147cb0-r1`（与 v1.1.0–v1.6.2 相同；`400-spi-nor-read-unique-id.patch` 为内核源码补丁，不改变内核包版本字符串）
 - metadata：`new_supported_devices = ["melonpi,m21"]`、`board = "melonpi,m21"`，设备上 `sysupgrade -T` 可通过
 - 镜像内含：`luci-theme-cpe`、`luci-app-cpe-panel`、`mwan3`、`qmodem` + `luci-app-qmodem-next`、`kmod-qmi_wwan_f/q/s`、`kmod-mmc-mtk`、`kmod-usb3`；不含 wpad/hostapd/kmod-mt76/kmod-mac80211
 - USB 存储：`kmod-usb-storage`、`kmod-usb-storage-uas`、`kmod-scsi-core`、`kmod-fs-vfat`、`kmod-fs-exfat`、`kmod-nls-cp437`（依赖 `kmod-nls-iso8859-1`），支持 **FAT32 / exFAT / ext4**，**NTFS 不支持**
 - TF 卡：`kmod-mmc-mtk` 驱动，1-bit 总线；CD 接 MT7621 G3（ND_CLE / GPIO43，SD 模式下为 SD_CD），FAT32 读写实测通过（1-bit 50 MHz 顺序读写约 5.3 / 5.7 MB/s）
 - 首次启动后 rootfs_data 约 **2.19 MB**（2176 KiB）
 
-### 本版变更（v1.6.2）
+### 本版变更（v1.6.3）
+
+- **LAN/WAN MAC 稳定性修复**：本板 `factory`（mtd2）与 `u-boot-env`（mtd1）全为 `0xFF`，DTS `nvmem-cells` 读到无效值后 `mtk_soc_eth` 每次启动随机生成 MAC，导致 PC 的 ARP/DHCP 续租失配（169.254、ping 不通）。
+- 内核补丁 `400-spi-nor-read-unique-id.patch`：经 SPI MEM 下发 `0x4B`（Read Unique ID，4 dummy bytes），在 `/sys/bus/spi/devices/spi0.0/spi-nor/uid` 暴露 8 字节 UID（本板 `e4696c3417401123`）。
+- `uci-defaults/96-melonpi-mac`：factory `0xe000`/`0xe006` 有效则直接使用；否则用 `sha256(<UID>-lan)` / `sha256(<UID>-wan)` 派生本地管理 MAC（首字节 `(x & 0xfc) | 0x02`），写入 `lan`/`br-lan`/`wan` device 与 interface；UID 不可读时回退持久化 seed。
+- 派生机型结果：UID `e4696c3417401123` → LAN `9e:a9:3d:70:5c:a5`、WAN `c6:21:5a:d0:25:53`。
+- 实机验收：COM25 断电冷启动 3 次，`br-lan`/`lan`/`wan` MAC 与 UID 完全不变；每次 PC 均取得 `192.168.66.146`、`ping 192.168.66.1` 3/3、dnsmasq 记录 DHCPACK；TF 卡与 USB 识别、`dmesg` 无新增错误。
+- 回归：TF 卡 1-bit / 50 MHz、CD 硬件检测、自动挂载与 v1.6.2 一致。
+
+### v1.6.2 变更
 
 - **TF 卡 CD 修正**：确认 MT7621 `ND_CLE`（ball G3）对应 GPIO#43；SD 模式下该 pad 为 SDXC 控制器的原生 `SD_CD` 输入。`&sdhci` 移除 `mediatek,cd-poll`，插拔检测由硬件完成，不再轮询。
 - 实机验收：sysupgrade 到 `r0+43524-0b959e3f29`；`/proc/device-tree/mmc@1e130000/` 无 `cd-poll` 属性；插卡时 `mmcblk0` 正常出现（1-bit / 50 MHz high-speed）。

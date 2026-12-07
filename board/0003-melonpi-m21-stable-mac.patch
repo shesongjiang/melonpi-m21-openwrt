@@ -1,0 +1,219 @@
+diff --git a/target/linux/ramips/mt7621/base-files/etc/uci-defaults/96-melonpi-mac b/target/linux/ramips/mt7621/base-files/etc/uci-defaults/96-melonpi-mac
+new file mode 100755
+index 0000000..4824d8d
+--- /dev/null
++++ b/target/linux/ramips/mt7621/base-files/etc/uci-defaults/96-melonpi-mac
+@@ -0,0 +1,105 @@
++#!/bin/sh
++# MelonPi M21: keep LAN/WAN MAC addresses stable across reboots and upgrades.
++#
++# 1) Prefer the MACs programmed in the factory partition (0xe000 LAN, 0xe006 WAN).
++# 2) If either is missing/invalid, derive a deterministic locally-administered
++#    MAC pair from the SPI NOR unique ID (0x4B).  The SPI NOR UID is a hardware
++#    unique ID and survives reboots and sysupgrade.
++# 3) Only if the UID is unreadable, fall back to a random seed persisted in
++#    /etc (survives normal reboots and keep-config sysupgrade).
++
++log() { logger -t melonpi-mac "$*"; echo "melonpi-mac: $*"; }
++
++mtd=$(awk -F: '/"factory"/ {print $1; exit}' /proc/mtd)
++if [ -z "$mtd" ]; then
++	log "factory partition not found, skip"
++	exit 0
++fi
++
++read_mac() {
++	dd if="/dev/$mtd" bs=1 skip="$1" count=6 2>/dev/null | hexdump -v -e '6/1 "%02x"'
++}
++
++valid_mac() {
++	[ ${#1} -eq 12 ] || return 1
++	case "$1" in
++		000000000000|ffffffffffff) return 1 ;;
++	esac
++	first=$(echo "$1" | cut -c1-2)
++	# reject multicast/broadcast (bit 0 of the first octet)
++	[ $((0x$first & 1)) -eq 0 ] || return 1
++	return 0
++}
++
++lan_factory=$(read_mac $((0xe000)))
++wan_factory=$(read_mac $((0xe006)))
++
++if valid_mac "$lan_factory" && valid_mac "$wan_factory" && [ "$lan_factory" != "$wan_factory" ]; then
++	log "factory MACs valid: lan=$lan_factory wan=$wan_factory"
++	exit 0
++fi
++
++uid=$(cat /sys/bus/spi/devices/spi*/spi-nor/uid 2>/dev/null | head -n1 | sed 's/[^0-9a-fA-F]//g')
++case "$uid" in
++	""|0000000000000000|ffffffffffffffff)
++		seedfile=/etc/melonpi-mac-seed
++		if [ -s "$seedfile" ]; then
++			uid=$(cat "$seedfile")
++			log "SPI UID unavailable, reusing seed $uid"
++		else
++			uid=$(dd if=/dev/urandom bs=8 count=1 2>/dev/null | hexdump -v -e '8/1 "%02x"')
++			echo "$uid" > "$seedfile"
++			log "SPI UID unavailable, generated seed $uid"
++		fi
++		;;
++	*)
++		log "SPI NOR UID: $uid"
++		;;
++esac
++
++derive() {
++	h=$(printf '%s-%s' "$uid" "$1" | sha256sum | cut -c1-12)
++	b0=$(echo "$h" | cut -c1-2)
++	b1=$(echo "$h" | cut -c3-4)
++	b2=$(echo "$h" | cut -c5-6)
++	b3=$(echo "$h" | cut -c7-8)
++	b4=$(echo "$h" | cut -c9-10)
++	b5=$(echo "$h" | cut -c11-12)
++	# locally administered + unicast
++	b0n=$(( (0x$b0 & 0xfc) | 0x02 ))
++	printf '%02x:%s:%s:%s:%s:%s' "$b0n" "$b1" "$b2" "$b3" "$b4" "$b5"
++}
++
++lan_mac=$(derive lan)
++wan_mac=$(derive wan)
++[ "$lan_mac" != "$wan_mac" ] || wan_mac=$(derive wan2)
++
++log "derived MACs: lan=$lan_mac wan=$wan_mac"
++
++find_dev() {
++	for s in $(uci show network | sed -n 's/^network\.\([^.]*\)=device$/\1/p'); do
++		if [ "$(uci -q get network.$s.name)" = "$1" ]; then
++			echo "$s"
++			return
++		fi
++	done
++}
++
++set_dev_mac() {
++	s=$(find_dev "$1")
++	if [ -z "$s" ]; then
++		s=$(uci add network device)
++		uci set network.$s.name="$1"
++	fi
++	uci set network.$s.macaddr="$2"
++}
++
++set_dev_mac lan "$lan_mac"
++set_dev_mac br-lan "$lan_mac"
++set_dev_mac wan "$wan_mac"
++uci -q set network.lan.macaddr="$lan_mac"
++uci -q set network.wan.macaddr="$wan_mac"
++uci commit network
++
++log "network MAC config committed"
++exit 0
+diff --git a/target/linux/ramips/patches-6.18/400-spi-nor-read-unique-id.patch b/target/linux/ramips/patches-6.18/400-spi-nor-read-unique-id.patch
+new file mode 100755
+index 0000000..a3a77ff
+--- /dev/null
++++ b/target/linux/ramips/patches-6.18/400-spi-nor-read-unique-id.patch
+@@ -0,0 +1,102 @@
++diff -ruN a/drivers/mtd/spi-nor/core.c b/drivers/mtd/spi-nor/core.c
++--- a/drivers/mtd/spi-nor/core.c	2026-12-08 01:27:29.034174700 +0800
+++++ b/drivers/mtd/spi-nor/core.c	2026-12-08 03:06:27.709780000 +0800
++@@ -162,6 +162,35 @@
++ 	return spi_mem_exec_op(nor->spimem, op);
++ }
++ 
+++/**
+++ * spi_nor_read_unique_id() - read the flash unique ID (0x4B)
+++ * @nor: pointer to 'struct spi_nor'
+++ * @id: output buffer
+++ * @len: number of UID bytes to read
+++ *
+++ * Return: 0 on success, -error otherwise.
+++ */
+++int spi_nor_read_unique_id(struct spi_nor *nor, u8 *id, size_t len)
+++{
+++	struct spi_mem_op op = SPI_MEM_OP(SPI_MEM_OP_CMD(SPINOR_OP_RDUID, 1),
+++					  SPI_MEM_OP_NO_ADDR,
+++					  SPI_MEM_OP_DUMMY(4, 1),
+++					  SPI_MEM_OP_DATA_IN(len, id, 1));
+++	int ret;
+++
+++	if (!nor->spimem)
+++		return -EOPNOTSUPP;
+++
+++	ret = spi_nor_prep_and_lock(nor);
+++	if (ret)
+++		return ret;
+++
+++	ret = spi_nor_spimem_exec_op(nor, &op);
+++	spi_nor_unlock_and_unprep(nor);
+++
+++	return ret;
+++}
+++
++ int spi_nor_controller_ops_read_reg(struct spi_nor *nor, u8 opcode,
++ 				    u8 *buf, size_t len)
++ {
++diff -ruN a/drivers/mtd/spi-nor/core.h b/drivers/mtd/spi-nor/core.h
++--- a/drivers/mtd/spi-nor/core.h	2026-12-08 01:27:29.087822700 +0800
+++++ b/drivers/mtd/spi-nor/core.h	2026-12-08 01:27:29.222158400 +0800
++@@ -10,6 +10,9 @@
++ #include "sfdp.h"
++ 
++ #define SPI_NOR_MAX_ID_LEN	6
+++
+++/* 0x4B: Read Unique ID (4 dummy bytes, 8-byte UID on W25Q128) */
+++#define SPINOR_OP_RDUID		0x4b
++ /*
++  * 256 bytes is a sane default for most older flashes. Newer flashes will
++  * have the page size defined within their SFDP tables.
++@@ -620,6 +623,7 @@
++ int spi_nor_set_4byte_addr_mode(struct spi_nor *nor, bool enable);
++ int spi_nor_wait_till_ready(struct spi_nor *nor);
++ int spi_nor_global_block_unlock(struct spi_nor *nor);
+++int spi_nor_read_unique_id(struct spi_nor *nor, u8 *id, size_t len);
++ int spi_nor_prep_and_lock(struct spi_nor *nor);
++ void spi_nor_unlock_and_unprep(struct spi_nor *nor);
++ int spi_nor_sr1_bit6_quad_enable(struct spi_nor *nor);
++diff -ruN a/drivers/mtd/spi-nor/sysfs.c b/drivers/mtd/spi-nor/sysfs.c
++--- a/drivers/mtd/spi-nor/sysfs.c	2026-12-08 01:27:29.133097600 +0800
+++++ b/drivers/mtd/spi-nor/sysfs.c	2026-12-08 03:05:26.104009700 +0800
++@@ -42,10 +42,38 @@
++ }
++ static DEVICE_ATTR_RO(jedec_id);
++ 
+++static ssize_t uid_show(struct device *dev, struct device_attribute *attr,
+++			char *buf)
+++{
+++	struct spi_device *spi = to_spi_device(dev);
+++	struct spi_mem *spimem = spi_get_drvdata(spi);
+++	struct spi_nor *nor = spi_mem_get_drvdata(spimem);
+++	u8 *uid;
+++	int ret;
+++
+++	/* SPI MEM requires a DMA-able buffer, so do not use one on the stack. */
+++	uid = kmalloc(8, GFP_KERNEL);
+++	if (!uid)
+++		return -ENOMEM;
+++
+++	ret = spi_nor_read_unique_id(nor, uid, 8);
+++	if (ret) {
+++		kfree(uid);
+++		return ret;
+++	}
+++
+++	ret = sysfs_emit(buf, "%*phN\n", 8, uid);
+++	kfree(uid);
+++	return ret;
+++}
+++static DEVICE_ATTR_RO(uid);
+++
+++
++ static struct attribute *spi_nor_sysfs_entries[] = {
++ 	&dev_attr_manufacturer.attr,
++ 	&dev_attr_partname.attr,
++ 	&dev_attr_jedec_id.attr,
+++	&dev_attr_uid.attr,
++ 	NULL
++ };
++ 

@@ -55,10 +55,14 @@ if [ ! -d "$SRC/.git" ]; then
 fi
 
 log "切换到固定的 ImmortalWrt commit：$IMMORTALWRT_COMMIT"
-git -C "$SRC" fetch origin
+git -C "$SRC" rev-parse --verify --quiet "$IMMORTALWRT_COMMIT^{commit}" >/dev/null \
+	|| git -C "$SRC" fetch origin
 git -C "$SRC" checkout --force "$IMMORTALWRT_COMMIT"
 git -C "$SRC" reset --hard "$IMMORTALWRT_COMMIT"
 git -C "$SRC" clean -fdx -e dl
+if [ -d "$HOME/immortalwrt/dl" ] && [ ! -e "$SRC/dl" ]; then
+	ln -s "$HOME/immortalwrt/dl" "$SRC/dl"
+fi
 [ "$(git -C "$SRC" rev-parse HEAD)" = "$IMMORTALWRT_COMMIT" ] || die "ImmortalWrt commit 不匹配"
 
 log "应用板级补丁 board/0001-ramips-add-melonpi-m21-support.patch"
@@ -72,6 +76,12 @@ PATCH2="$REPO_DIR/board/0002-melonpi-m21-defaults.patch"
 [ -f "$PATCH2" ] || die "补丁不存在：$PATCH2"
 git -C "$SRC" apply --check "$PATCH2" || die "0002 补丁无法应用，请确认 ImmortalWrt commit 未被改动"
 git -C "$SRC" apply "$PATCH2"
+
+log "应用稳定 MAC 补丁 board/0003-melonpi-m21-stable-mac.patch"
+PATCH3="$REPO_DIR/board/0003-melonpi-m21-stable-mac.patch"
+[ -f "$PATCH3" ] || die "补丁不存在：$PATCH3"
+git -C "$SRC" apply --check "$PATCH3" || die "0003 补丁无法应用，请确认 ImmortalWrt commit 未被改动"
+git -C "$SRC" apply "$PATCH3"
 
 grep -q 'define Device/melonpi-m21' "$SRC/target/linux/ramips/image/mt7621.mk" \
 	|| die "补丁后未找到 Device/melonpi-m21"
