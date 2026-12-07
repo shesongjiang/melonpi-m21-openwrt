@@ -82,6 +82,7 @@ git clone -b melonpi-m21 https://github.com/shesongjiang/immortalwrt.git
 cd immortalwrt
 cp melonpi-m21.feeds.conf feeds.conf
 ./scripts/feeds update -a
+git -C feeds/qmodem fetch --unshallow
 git -C feeds/qmodem checkout --detach d28f330ee40ab5cc866e491e925a2e9e230c001a
 ./scripts/feeds install -a
 cp melonpi-m21.defconfig .config
