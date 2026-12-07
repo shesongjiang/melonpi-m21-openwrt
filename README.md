@@ -6,6 +6,8 @@
 - profile：`DEVICE_melonpi-m21`（单 profile，不使用 16M/32M 双档命名）
 - 设备树 compatible：`melonpi,m21`
 - 已验证源码基线：ImmortalWrt master `c4c69cfede1bd4a28fa01b9079a7eb61ef4fed4a`
+- **源码仓库（推荐，clone 后无需打补丁）**：<https://github.com/shesongjiang/immortalwrt/tree/melonpi-m21>
+- 本仓库定位：固件 release、桌面交付包、`build.sh` 一键构建脚本与历史补丁；源码内容以 fork 分支为准。
 
 ## 硬件规格
 
@@ -51,7 +53,7 @@ LICENSE                                # GPL-2.0-only
 
 ### 完整复现说明
 
-本仓库不包含 ImmortalWrt 源码树；所有改动都以「补丁 + 文件拷贝」形式覆盖：
+首选方式是直接 clone fork 的 `melonpi-m21` 分支（见「构建 0」）。本仓库同时以「补丁 + 文件拷贝」形式保留同一套改动，用于复现历史版本、向上游提交或校验 fork：
 
 | 改动 | 来源 | 由谁应用 |
 |---|---|---|
@@ -68,6 +70,28 @@ LICENSE                                # GPL-2.0-only
 **已验证**：在临时目录从 `c4c69cfede` 干净检出，仅按 `build.sh` 的方式应用 `0001`、`0002` 并拷贝 `packages/` 与 `config/` 后，上述 27 个文件与本地验证过的工作树逐文件 `cmp` 一致（0 处差异）；两个补丁均可对上游该 commit 干净 `git apply`。仓库中未包含任何口令、密钥或个人路径。
 
 ## 构建
+
+### 0. 源码仓库（推荐，无需打补丁）
+
+所有源码改动（板级 DTS、`mt7621.mk`、`luci-theme-cpe`、`luci-app-cpe-panel`、默认配置等）已以普通提交形式放在 ImmortalWrt fork 的 `melonpi-m21` 分支，保留完整提交历史：
+
+**<https://github.com/shesongjiang/immortalwrt/tree/melonpi-m21>**
+
+```bash
+git clone -b melonpi-m21 https://github.com/shesongjiang/immortalwrt.git
+cd immortalwrt
+cp melonpi-m21.feeds.conf feeds.conf
+./scripts/feeds update -a
+git -C feeds/qmodem checkout --detach d28f330ee40ab5cc866e491e925a2e9e230c001a
+./scripts/feeds install -a
+cp melonpi-m21.defconfig .config
+make defconfig
+make -j"$(nproc)"
+```
+
+该分支保留上游 ImmortalWrt 的 README/LICENSE 与版权署名（GPL-2.0），本板新增代码同为 GPL-2.0-only。
+
+> 本仓库与 fork 内容可能重复时，**以 fork 分支源码为准**；下面的 `build.sh` + 补丁方式用于复现历史版本与向上游提交。
 
 ### 1. 安装依赖（Debian/Ubuntu，需要 sudo）
 
