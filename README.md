@@ -128,18 +128,33 @@ cd melonpi-m21-openwrt
 
 ## 预编译固件
 
-最新版本：`v1.6.3-20261208`（LAN/WAN MAC 稳定性修复：SPI NOR UID 派生本地管理 MAC）
+最新版本：`v1.7.1-20261215`（通信壳 USB 上行 + overlay 首启自愈 + 镜像体积收敛 + 壳状态显示修正）
 
 | 文件 | 大小 | SHA-256 |
 |---|---|---|
-| `immortalwrt-ramips-mt7621-melonpi-m21-squashfs-sysupgrade.bin` | 14,746,140 字节（约 14.1 MiB） | `bab55f1e9a2af0f5d15ecb0a69d945c173d7330e43980c5643e7925fb04e6ecf` |
+| `immortalwrt-ramips-mt7621-melonpi-m21-squashfs-sysupgrade.bin` | 15,925,788 字节（约 15.19 MiB） | `6eea2537585e6934a4deec8af651f5eb23e88d9adaf9cf683845b9e0b77fe5f8` |
 
-- 内核：`6.18.60~cbfbdaf4542642d3afbc7d77f8147cb0-r1`（与 v1.1.0–v1.6.2 相同；`400-spi-nor-read-unique-id.patch` 为内核源码补丁，不改变内核包版本字符串）
+- 镜像上限：rootfs_data 起点 `0xF90000` = 16,318,464 字节，本镜像余量 392,676 字节（约 383.5 KiB）
+- 内核：`6.18.60~cbfbdaf4542642d3afbc7d77f8147cb0-r1`（与 v1.1.0–v1.6.3 相同；`400-spi-nor-read-unique-id.patch` 为内核源码补丁，不改变内核包版本字符串）
 - metadata：`new_supported_devices = ["melonpi,m21"]`、`board = "melonpi,m21"`，设备上 `sysupgrade -T` 可通过
 - 镜像内含：`luci-theme-cpe`、`luci-app-cpe-panel`、`mwan3`、`qmodem` + `luci-app-qmodem-next`、`kmod-qmi_wwan_f/q/s`、`kmod-mmc-mtk`、`kmod-usb3`；不含 wpad/hostapd/kmod-mt76/kmod-mac80211
 - USB 存储：`kmod-usb-storage`、`kmod-usb-storage-uas`、`kmod-scsi-core`、`kmod-fs-vfat`、`kmod-fs-exfat`、`kmod-nls-cp437`（依赖 `kmod-nls-iso8859-1`），支持 **FAT32 / exFAT / ext4**，**NTFS 不支持**
 - TF 卡：`kmod-mmc-mtk` 驱动，1-bit 总线；CD 接 MT7621 G3（ND_CLE / GPIO43，SD 模式下为 SD_CD），FAT32 读写实测通过（1-bit 50 MHz 顺序读写约 5.3 / 5.7 MB/s）
-- 首次启动后 rootfs_data 约 **2.19 MB**（2176 KiB）
+- 默认 LAN：`192.168.22.1/24`，DHCP 池 `192.168.22.100–200`
+
+### 本版变更（v1.7.1，含 v1.7.0）
+
+- **通信壳 USB 上行（Unisoc UDX710，USB `1782:4038` RNDIS）**：板级 `usr/sbin/melonpi-usbwan` 反查网卡所属 USB VID:PID，仅在壳在位且 `network.2_1` 不存在时建立 `2_1`（`proto=dhcp`、`device=usb0`、`metric=11`、`defaultroute=1`，标记 `melonpi_shell=1`）与 `2_1v6`（`dhcpv6`、`@2_1`、`extendprefix=1`），并加入 wan 防火墙 zone；壳拔出时只删自己建的段。已由 qmodem 接管的设备（RM500U）一律不动。入口：`etc/uci-defaults/97-melonpi-usbwan`（首启）与 `etc/hotplug.d/net/97-melonpi-usbwan`（插拔）。
+- **overlay 首启自愈**：`lib/preinit/79_melonpi_overlay_heal` 在 `mount_root` 前只读试挂 `/dev/mtdblockN`（jffs2）。仅在“存在 rootfs_data 且 ≥64 KiB、前 64 字节非全 `0xFF`、只读挂载失败且错误不是内核不支持”三个条件同时成立时 `mtd erase` 并重启一次；健康/空白分区不动作，擦除后条件不再成立，不会循环。
+- **镜像体积收敛**：`CONFIG_TARGET_SQUASHFS_BLOCK_SIZE` 由 256 改为 1024 KiB，镜像 16,319,004 → 15,925,788 字节，低于 `0xF90000` 并留 383.5 KiB 余量，未删减任何功能包。
+- **默认 LAN 改为 `192.168.22.1/24`**：避开通信壳 RNDIS 的 `192.168.66.0/24` 管理网段。
+- **壳状态显示修正（v1.7.1）**：壳 HTTP 在线但内部 ofono 异常时，`/api/sim`、`/api/network` 返回 `{"status":"error"}`，旧逻辑误报为“未插卡 / 未连接”。现在 `cpe_network` 区分 `READY/ABSENT/UNKNOWN` 与 `connected/disconnected/unknown`，新增 `cellular.gateway`；面板壳模式显示「通信壳在线」并在蜂窝卡片底部提供「打开通信壳后台」入口。qmodem/RM500U 路径未改。
+- **实机验收**：
+  - 壳 API（整板断电冷启动后）：`/api/sim` `present=true`、ICCID `898600a71724`、IMSI `460022724461254`、号码 `+8615272510364`；`/api/network` `CMCC`、`registered`、`NR 5G only`；`/api/cells` `nr`/`n28`/`rsrp -101.29 dBm`；`/api/connectivity` IPv4 53.1 ms、IPv6 49.3 ms 均成功。
+  - `ubus call cpe_network status`：`sim_status=READY`、`operator=CMCC`、`connection=connected`、`radio="NR 5G (n28)"`、`gateway=192.168.66.1`、`interfaces.2_1.internet=true`。
+  - 面板：上行卡片「调制解调器 / 2_1 / 活动路径」；蜂窝卡片「已连接互联网」、型号 `通信壳`、`CMCC`、`READY`、`NR 5G (n28)`；底部「打开通信壳后台」→ `http://192.168.66.1/`。
+  - 回归：`/overlay` = `/dev/mtdblock6`（512 KiB jffs2）；`sysupgrade -n` 后 `2_1`/`2_1v6` 自动重建、默认路由恢复；`dmesg` 无新增 oops；root 密码保持镜像默认空。
+- **PC 访问壳后台**：`2_1`/`2_1v6` 已在 wan zone，lan→wan forward 放行 + masq，无需额外规则；PC 端如另有默认路由抢占，需加 `route add 192.168.66.0 mask 255.255.255.0 192.168.22.1`。
 
 ### 本版变更（v1.6.3）
 

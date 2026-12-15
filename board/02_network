@@ -103,7 +103,7 @@ ramips_setup_interfaces()
 		ucidef_set_interfaces_lan_wan "lan" "wan"
 		;;
 	melonpi,m21)
-		ucidef_set_interface "lan" device "lan" protocol "static" ipaddr "192.168.66.1" netmask "255.255.255.0"
+		ucidef_set_interface "lan" device "lan" protocol "static" ipaddr "192.168.22.1" netmask "255.255.255.0"
 		ucidef_set_interface_wan "wan"
 		;;
 	asiarf,ap7621-nv1|\

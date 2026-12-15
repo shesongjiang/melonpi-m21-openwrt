@@ -15,6 +15,22 @@ call)
  cellular='{"present":false}'
  have_cellular=0
 
+ # 通信壳（Unisoc UDX710, USB 1782:4038 RNDIS）用的极简 HTTP 客户端。
+ http_get() {
+  if command -v curl >/dev/null 2>&1; then
+   curl -s --connect-timeout 1 --max-time 2 "$1" 2>/dev/null
+  else
+   uclient-fetch -q -T 2 -O - "$1" 2>/dev/null
+  fi
+ }
+
+ # 网卡对应的 USB VID:PID，例如 "1782:4038"；非 USB 网卡返回空。
+ usb_ids() {
+  p=$(readlink -f "/sys/class/net/$1/device" 2>/dev/null) || return 1
+  [ -n "$p" ] && [ -r "$p/../idVendor" ] && [ -r "$p/../idProduct" ] || return 1
+  printf '%s:%s' "$(cat "$p/../idVendor")" "$(cat "$p/../idProduct")"
+ }
+
  # A modem is any qmodem "modem-device" section. Nothing here is model specific:
  # the section name is the logical network, "network" is its data device, and all
  # model/SIM/radio/signal values come from the qmodem ubus API.
@@ -78,6 +94,63 @@ call)
   fi
  done
 
+ # 通信壳识别：qmodem 没有可用模组时，再看 USB 上是不是 UDX710 通信壳
+ # （仅认 1782:4038 的 RNDIS 数据口）。壳自己拨号，状态从壳内置的 HTTP API 读，
+ # 网关从接口状态里动态取，不写死任何地址；型号统一显示为「通信壳」。
+ if [ "$have_cellular" = 0 ]; then
+  for name in $(ubus call network.interface dump | jq -r '.interface[] | select(.interface!="lan" and .interface!="loopback" and .up==true) | .interface'); do
+   case "$name" in *[!a-zA-Z0-9_.-]*) continue;; esac
+   st=$(ubus call "network.interface.$name" status 2>/dev/null)
+   dev=$(printf '%s' "$st" | jq -r '.l3_device // empty' 2>/dev/null)
+   case "$dev" in ''|*[!a-zA-Z0-9_.:-]*) continue;; esac
+   [ "$(usb_ids "$dev")" = "1782:4038" ] || continue
+   gw=$(printf '%s' "$st" | jq -r '[.route[]? | select(.target=="0.0.0.0" and .mask==0) | .nexthop][0] // empty' 2>/dev/null)
+   case "$gw" in ''|*[!0-9.]*) continue;; esac
+   http_get "http://$gw/api/health" | grep -q '"status"[[:space:]]*:[[:space:]]*"ok"' || continue
+   sim=$(http_get "http://$gw/api/sim"); case "$sim" in \{*) ;; *) sim='{}';; esac
+   net=$(http_get "http://$gw/api/network"); case "$net" in \{*) ;; *) net='{}';; esac
+   cells=$(http_get "http://$gw/api/cells"); case "$cells" in \{*) ;; *) cells='{}';; esac
+   # 壳内部 ofono 异常时 API 会返回 {"status":"error"}：此时只能确认壳在线，
+   # SIM/注册状态是“读不到”，不能当成未插卡或未连接。
+   sim_ok=$(printf '%s' "$sim" | jq -r 'if .status == "ok" then 1 else 0 end' 2>/dev/null)
+   net_ok=$(printf '%s' "$net" | jq -r 'if .status == "ok" then 1 else 0 end' 2>/dev/null)
+   cellular=$(jq -nc \
+    --arg section "$name" --arg device "$dev" --arg gw "$gw" \
+    --argjson sim_ok "${sim_ok:-0}" --argjson net_ok "${net_ok:-0}" \
+    --argjson sim "$sim" --argjson net "$net" --argjson cells "$cells" '
+    ([($cells.data.cells // [])[] | select(.is_serving == true)][0] // {}) as $cell |
+    (($cell.rsrp // "") | tostring | tonumber? // null) as $raw |
+    (if $raw == null then null else (($raw / 100 * 100 | round) / 100) end) as $rsrp |
+    ($cell.band // "") as $band |
+    (($cell.tech // "") | ascii_downcase) as $tech |
+    {
+     present: true,
+     shell: true,
+     section: $section,
+     interface: $section,
+     device: $device,
+     model: "通信壳",
+     manufacturer: "Unisoc UDX710",
+     sim_status: (if $sim_ok == 1 then (if ($sim.data.present // false) then "READY" else "ABSENT" end) else "UNKNOWN" end),
+     operator: ($net.data.operator_name // ""),
+     connection: (if $net_ok != 1 then "unknown"
+                  elif (($net.data.registration_status // "") | ascii_downcase) == "registered" then "connected"
+                  else "disconnected" end),
+     gateway: $gw,
+     radio: (if $tech != "" then (($tech | ascii_upcase) + (if $tech == "nr" then " 5G" else " 4G" end) + (if $band != "" then " (" + $band + ")" else "" end))
+             else ($net.data.technology_preference // "") end),
+     band: $band,
+     imei: "",
+     rsrp: $rsrp,
+     nr_signal: (if $rsrp != null and $tech == "nr" then $rsrp else null end),
+     lte_signal: (if $rsrp != null and $tech != "nr" then $rsrp else null end),
+     signal_valid: ($rsrp != null)
+    }')
+   have_cellular=1
+   break
+  done
+ fi
+
  interfaces='{}'
  for name in $(ubus call network.interface dump | jq -r '.interface[] | select(.interface!="lan" and .interface!="loopback" and .up==true) | select(any(.route[]?; (.target=="0.0.0.0" or .target=="::") and .mask==0)) | .interface'); do
   case "$name" in *[!a-zA-Z0-9_.-]*) continue;; esac
@@ -99,6 +172,14 @@ call)
   if [ "$(printf '%s' "$cellular" | jq -r '.device // empty')" = "$device" ] && [ "$(printf '%s' "$cellular" | jq -r '.connection // empty')" != connected ]; then internet=false; fi
   interfaces=$(printf '%s' "$interfaces" | jq -c --arg name "$name" --arg device "$device" --argjson internet "$internet" '. + {($name):{device:$device,internet:$internet}}')
  done
+
+ # 壳模式：注册成功但数据面不通时不能报“已连接”，信号/运营商照样保留。
+ if [ "$have_cellular" = 1 ] && [ "$(printf '%s' "$cellular" | jq -r '.shell // false')" = "true" ]; then
+  sdev=$(printf '%s' "$cellular" | jq -r '.device // empty')
+  sok=$(printf '%s' "$interfaces" | jq -r --arg d "$sdev" '[.[] | select(.device==$d) | .internet] | first // false')
+  [ "$sok" = "true" ] || cellular=$(printf '%s' "$cellular" | jq -c 'if .connection == "connected" then .connection = "disconnected" else . end')
+ fi
+
  jq -nc --argjson interfaces "$interfaces" --argjson cellular "$cellular" --argjson modems "$modem_interfaces" --argjson now "$now" '{interfaces:$interfaces,cellular:$cellular,modemInterfaces:$modems,checked_at:$now,internet:any($interfaces[]; .internet==true)}' > "$cache.new" || exit 1
  mv "$cache.new" "$cache"
  cat "$cache"

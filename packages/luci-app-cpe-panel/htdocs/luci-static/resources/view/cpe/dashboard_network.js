@@ -640,6 +640,7 @@ return view.extend({
 				kind: kind,
 				name: name || null,
 				network: net,
+				shell: kind === 'cellular' && !!cellular.shell,
 				online: online,
 				unknown: !!name && !healthKnown,
 				active: online && !!name && policyWeights[name] > 0,
@@ -681,7 +682,7 @@ return view.extend({
 
 	uplinkRouteNode(route) {
 		const cellular = route.kind === 'cellular';
-		let stateLabel = _('Unavailable');
+		let stateLabel = route.shell ? _('Shell online') : _('Unavailable');
 
 		if (route.unknown)
 			stateLabel = _('Status unknown');
@@ -830,7 +831,9 @@ return view.extend({
 		const connected = !noSim && (cellular.present
 			? cellular.connection === 'connected'
 			: entryConnected && Object.entries(interfaces).some(([ name, item ]) => this.isCellularInterface(name, new Set()) && item.internet === true));
+		const simUnknown = String(cellular.sim_status || '').toUpperCase() === 'UNKNOWN';
 		const statusLabel = !detected ? _('No modem detected')
+			: cellular.present && cellular.connection === 'unknown' ? _('Shell online')
 			: noSim ? _('No SIM card')
 			: connected ? _('Internet connected')
 			: _('Not connected');
@@ -840,7 +843,9 @@ return view.extend({
 		})() : null;
 		const signal = backendSignal && backendSignal.percent != null ? backendSignal : modemSignal(entries);
 		const signalLevel = signal.percent == null ? 0 : Math.ceil(signal.percent / 25);
-		const simStatus = noSim ? _('No SIM card') : text(cellular.present ? cellular.sim_status : findModemValue(entries, [ 'sim status', 'sim_status' ]));
+		const simStatus = simUnknown ? _('SIM status unknown')
+			: noSim ? _('No SIM card')
+			: text(cellular.present ? cellular.sim_status : findModemValue(entries, [ 'sim status', 'sim_status' ]));
 		const radio = cellular.present && cellular.radio ? cellular.radio : findModemValue(entries, [ 'network type', 'network_type', 'mode', 'rat' ]);
 		const operator = cellular.present && cellular.operator ? cellular.operator : findModemValue(entries, [ 'operator', 'isp' ]);
 
@@ -864,7 +869,13 @@ return view.extend({
 			className: 'cpe-card--cellular',
 			badge: this.badge(statusLabel, connected),
 			footer: E('footer', { 'class': 'cpe-card__footer' }, [
-				this.link(_('Open QModem'), [ 'admin', 'modem', 'qmodem' ])
+				cellular.shell && cellular.gateway
+					? E('a', {
+						'href': 'http://%s/'.format(cellular.gateway),
+						'target': '_blank',
+						'rel': 'noopener'
+					}, [ _('Open shell console') ])
+					: this.link(_('Open QModem'), [ 'admin', 'modem', 'qmodem' ])
 			])
 		});
 	},

@@ -241,6 +241,15 @@ msgstr "未连接互联网"
 msgid "No SIM card"
 msgstr "未插入 SIM 卡"
 
+msgid "SIM status unknown"
+msgstr "SIM 状态未知"
+
+msgid "Shell online"
+msgstr "通信壳在线"
+
+msgid "Open shell console"
+msgstr "打开通信壳后台"
+
 msgid "Not connected"
 msgstr "未连接"
 
