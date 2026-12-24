@@ -1,3 +1,3 @@
 'use strict';
-'require view.cpe.dashboard_network as dashboard';
+'require view.cpe.overview as dashboard';
 return dashboard;

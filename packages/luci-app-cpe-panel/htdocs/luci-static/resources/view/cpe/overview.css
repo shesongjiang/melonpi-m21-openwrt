@@ -855,6 +855,22 @@ a.cpe-flow-node:focus {
 	line-height: 1.4;
 }
 
+.cpe-client-type__copy small,
+.cpe-client-type__copy strong {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.cpe-client-type.is-offline .cpe-client-type__icon {
+	background: #f4f4f5;
+	color: #6e6e73;
+}
+
+.cpe-client-type.is-offline .cpe-client-type__copy strong {
+	color: #8e8e93;
+}
+
 .cpe-signal {
 	align-items: center;
 	display: inline-flex;

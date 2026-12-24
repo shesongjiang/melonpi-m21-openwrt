@@ -11,9 +11,11 @@ function ensureStylesheet() {
 		return;
 
 	const link = document.createElement('link');
+	const resource = L.resource('view/cpe/overview.css');
+
 	link.id = 'cpe-overview-styles';
 	link.rel = 'stylesheet';
-	link.href = L.resource('view/cpe/overview.css') + '?v=20261130-2';
+	link.href = resource + (resource.indexOf('?') >= 0 ? '&' : '?') + 'v=20261220-1';
 	document.head.appendChild(link);
 }
 
@@ -344,8 +346,124 @@ return view.extend({
 		]).then((data) => Promise.all([
 			soft(callNetworkHealth(), {}),
 			soft(network.getDevices(), []),
-			soft(this.loadStorage(), { failed: true, usb: [], tf: [], mmc: false })
+			soft(this.loadStorage(), { failed: true, usb: [], tf: [], mmc: false }),
+			soft(this.loadWireless(), { failed: true, bands: [] })
 		]).then((extra) => data.concat(extra)));
+	},
+
+	/* The overview has to show the access points themselves, not only a client
+	   count: every enabled AP iface becomes one node in the flow, grouped by band
+	   and carrying its SSID plus the number of associated stations. */
+	loadWireless() {
+		return network.getWifiNetworks().then((wifis) => {
+			const accessPoints = (wifis || []).filter((wifi) => wifi.getMode() === 'ap');
+
+			return Promise.all(accessPoints.map((wifi) => L.resolveDefault(wifi.getAssocList(), []).then(
+				(stations) => this.wifiBandEntry(wifi, stations),
+				() => this.wifiBandEntry(wifi, [])
+			))).then((entries) => ({ failed: false, bands: this.groupWifiBands(entries) }));
+		});
+	},
+
+	wifiBandEntry(wifi, stations) {
+		const device = String(wifi.get('device') || '');
+		let band = '';
+
+		try {
+			band = String(uci.get('wireless', device, 'band') || '').toLowerCase();
+		}
+		catch (e) {
+			band = '';
+		}
+
+		if (!band && typeof wifi.getFrequency === 'function') {
+			/* WifiNetwork.getFrequency() reports GHz as a string ("5.180"). */
+			const raw = Number(wifi.getFrequency());
+			const mhz = Number.isFinite(raw) && raw > 0 ? (raw < 100 ? raw * 1000 : raw) : NaN;
+
+			if (mhz >= 2400 && mhz < 2500)
+				band = '2g';
+			else if (mhz >= 4900 && mhz < 5925)
+				band = '5g';
+			else if (mhz >= 5925 && mhz < 7125)
+				band = '6g';
+		}
+
+		if (!band) {
+			const channel = Number(uci.get('wireless', device, 'channel'));
+
+			if (Number.isFinite(channel) && channel > 0)
+				band = channel <= 14 ? '2g' : channel < 196 ? '5g' : '6g';
+		}
+
+		return {
+			band: band,
+			ssid: String(wifi.getActiveSSID() || wifi.getSSID() || ''),
+			disabled: !!wifi.isDisabled(),
+			macs: (Array.isArray(stations) ? stations : [])
+				.map((station) => String(station && station.mac || '').toUpperCase())
+				.filter(Boolean)
+		};
+	},
+
+	groupWifiBands(entries) {
+		const order = [ '2g', '5g', '6g' ];
+		const byBand = {};
+
+		entries.forEach((entry) => {
+			const key = entry.band || 'other';
+			const item = byBand[key] || (byBand[key] = {
+				band: key,
+				ssids: [],
+				macs: [],
+				enabled: false
+			});
+
+			if (entry.ssid && item.ssids.indexOf(entry.ssid) < 0)
+				item.ssids.push(entry.ssid);
+
+			entry.macs.forEach((mac) => {
+				if (item.macs.indexOf(mac) < 0)
+					item.macs.push(mac);
+			});
+
+			if (!entry.disabled)
+				item.enabled = true;
+		});
+
+		return Object.keys(byBand)
+			.sort((a, b) => (order.indexOf(a) + 1 || 9) - (order.indexOf(b) + 1 || 9))
+			.map((key) => byBand[key]);
+	},
+
+	bandLabel(band) {
+		if (band === '2g')
+			return '2.4 GHz';
+		if (band === '5g')
+			return '5 GHz';
+		if (band === '6g')
+			return '6 GHz';
+
+		return _('Wireless');
+	},
+
+	wifiClientNode(band) {
+		const label = this.bandLabel(band ? band.band : '');
+		const detail = band && band.ssids.length
+			? '%s · %s'.format(label, band.ssids.join(', '))
+			: label;
+		const count = band && band.enabled ? band.macs.length : null;
+
+		return E('a', {
+			'class': 'cpe-client-type' + (count == null ? ' is-offline' : ''),
+			'href': L.url('admin', 'network', 'wireless')
+		}, [
+			E('span', { 'class': 'cpe-client-type__icon' }, [ icon('wifi') ]),
+			E('span', { 'class': 'cpe-client-type__copy' }, [
+				E('small', {}, [ detail ]),
+				E('strong', {}, [ count == null ? '-' : '%d'.format(count) ])
+			])
+		]);
 	},
 
 	loadStorage() {
@@ -770,9 +888,21 @@ return view.extend({
 		svg.replaceChildren(...paths);
 	},
 
-	renderNetworkOverview(board, wans, mwanData, clients, health, healthKnown, wansFailed) {
+	renderNetworkOverview(board, wans, mwanData, clients, health, healthKnown, wansFailed, wireless) {
 		const uplinks = this.getUplinkRoutes(wans, mwanData, health, healthKnown);
 		const routes = uplinks.routes;
+		const bands = wireless && Array.isArray(wireless.bands) ? wireless.bands : [];
+		const wirelessFailed = !wireless || wireless.failed === true;
+		const wifiMacs = new Set();
+
+		bands.forEach((item) => item.macs.forEach((mac) => wifiMacs.add(mac)));
+
+		const wifiNodes = wirelessFailed || !bands.length
+			? [ this.wifiClientNode(null) ]
+			: bands.map((item) => this.wifiClientNode(item));
+		const wiredCount = wirelessFailed
+			? clients.length
+			: clients.filter((client) => !wifiMacs.has(client.mac)).length;
 		const probeUnknown = !healthKnown;
 		const stateClass = wansFailed ? 'is-error' : probeUnknown ? 'is-unknown' :
 			(uplinks.online ? 'is-online' : 'is-offline');
@@ -793,15 +923,15 @@ return view.extend({
 				this.flowNode('router', _('Router'), text(board.model), text(board.hostname), null,
 					probeUnknown ? 'is-unknown' : uplinks.online ? 'is-online' : 'is-offline')
 			]),
-			E('div', { 'class': 'cpe-mwan-flow__clients' }, [
+			E('div', { 'class': 'cpe-mwan-flow__clients' }, wifiNodes.concat([
 				E('a', { 'class': 'cpe-client-type', 'href': L.url('admin', 'network', 'network') }, [
 					E('span', { 'class': 'cpe-client-type__icon' }, [ icon('network') ]),
 					E('span', { 'class': 'cpe-client-type__copy' }, [
 						E('small', {}, [ _('LAN clients') ]),
-						E('strong', {}, [ '%d'.format(clients.length) ])
+						E('strong', {}, [ '%d'.format(wiredCount) ])
 					])
 				])
-			])
+			]))
 		]);
 		return E('section', { 'class': 'cpe-network-overview', 'aria-label': _('Network overview') }, [
 			E('header', { 'class': 'cpe-network-overview__header' }, [
@@ -833,7 +963,7 @@ return view.extend({
 			: entryConnected && Object.entries(interfaces).some(([ name, item ]) => this.isCellularInterface(name, new Set()) && item.internet === true));
 		const simUnknown = String(cellular.sim_status || '').toUpperCase() === 'UNKNOWN';
 		const statusLabel = !detected ? _('No modem detected')
-			: cellular.present && cellular.connection === 'unknown' ? _('Shell online')
+			: cellular.present && cellular.connection === 'unknown' ? (cellular.shell ? _('Shell online') : _('Status unknown'))
 			: noSim ? _('No SIM card')
 			: connected ? _('Internet connected')
 			: _('Not connected');
@@ -846,15 +976,33 @@ return view.extend({
 		const simStatus = simUnknown ? _('SIM status unknown')
 			: noSim ? _('No SIM card')
 			: text(cellular.present ? cellular.sim_status : findModemValue(entries, [ 'sim status', 'sim_status' ]));
-		const radio = cellular.present && cellular.radio ? cellular.radio : findModemValue(entries, [ 'network type', 'network_type', 'mode', 'rat' ]);
-		const operator = cellular.present && cellular.operator ? cellular.operator : findModemValue(entries, [ 'operator', 'isp' ]);
+		/* 后端只上报设备真正给出的值；拿不到的字段返回空，这里也只在有值时补一行，
+		   不写任何猜测串。 */
+		const pick = (value, aliases) => {
+			if (value != null && value !== '')
+				return String(value);
 
-		return this.card(_('Cellular'), 'radio', this.rows([
-			[ _('Model'), cellular.model || findModemValue(entries, [ 'name', 'model', 'module' ]) ],
-			[ _('Operator'), operator ],
+			const item = aliases ? findModemEntry(entries, aliases) : null;
+			return item && item.value != null && item.value !== '' ? String(item.value) : null;
+		};
+		const model = pick(cellular.model, [ 'name', 'model', 'module' ]);
+		const manufacturer = pick(cellular.manufacturer, [ 'manufacturer' ]);
+		const deviceModel = pick(cellular.device_model, null);
+		const hardware = pick(cellular.hardware, null);
+		const firmware = pick(cellular.firmware, null);
+		const operator = pick(cellular.operator, [ 'operator', 'isp' ]);
+		const radio = pick(cellular.radio, [ 'network type', 'network_type', 'mode', 'rat' ]);
+		const imei = pick(cellular.imei, [ 'imei' ]);
+		const iccid = pick(cellular.iccid, [ 'iccid', 'sim iccid' ]);
+		const sinr = cellular.sinr != null && Number.isFinite(Number(cellular.sinr)) ? String(cellular.sinr) : null;
+		const gateway = pick(cellular.gateway, null);
+		const usbId = pick(cellular.usb_id, null);
+		const rows = [
+			[ _('Model'), model || '-' ],
+			[ _('Operator'), operator || '-' ],
 			[ _('Connection status'), statusLabel ],
 			[ _('SIM status'), simStatus ],
-			[ _('Network type'), radio ],
+			[ _('Network type'), radio || '-' ],
 			[ _('Signal'), E('span', {
 				'class': 'cpe-signal ' + (signal.percent == null ? 'is-unavailable' : signal.percent >= 60 ? 'is-strong' : signal.percent >= 30 ? 'is-medium' : 'is-weak'),
 				'title': signal.percent == null ? _('Signal strength unavailable') : _('Estimated from radio signal level')
@@ -865,17 +1013,44 @@ return view.extend({
 				E('strong', {}, [ signal.percent == null ? '-' : '%d%%'.format(signal.percent) ]),
 				E('small', {}, [ signal.label ? '%s %s'.format(signal.label, signal.raw) : signal.raw ])
 			]) ]
-		]), {
+		];
+
+		if (manufacturer)
+			rows.push([ _('Manufacturer'), manufacturer ]);
+		if (deviceModel && deviceModel !== model)
+			rows.push([ _('Device model'), deviceModel ]);
+		if (hardware)
+			rows.push([ _('Hardware version'), hardware ]);
+		if (firmware)
+			rows.push([ _('Firmware version'), firmware ]);
+		if (imei)
+			rows.push([ _('IMEI'), imei ]);
+		if (iccid)
+			rows.push([ _('ICCID'), iccid ]);
+		if (sinr)
+			rows.push([ _('SINR'), '%s dB'.format(sinr) ]);
+		if (gateway)
+			rows.push([ _('Upstream gateway'), gateway ]);
+		if (usbId)
+			rows.push([ _('USB ID'), usbId ]);
+
+		return this.card(_('Cellular'), 'radio', this.rows(rows), {
 			className: 'cpe-card--cellular',
 			badge: this.badge(statusLabel, connected),
 			footer: E('footer', { 'class': 'cpe-card__footer' }, [
-				cellular.shell && cellular.gateway
+				cellular.shell && gateway
 					? E('a', {
-						'href': 'http://%s/'.format(cellular.gateway),
+						'href': 'http://%s/'.format(gateway),
 						'target': '_blank',
 						'rel': 'noopener'
 					}, [ _('Open shell console') ])
-					: this.link(_('Open QModem'), [ 'admin', 'modem', 'qmodem' ])
+					: cellular.hilink && gateway
+						? E('a', {
+							'href': 'http://%s/'.format(gateway),
+							'target': '_blank',
+							'rel': 'noopener'
+						}, [ _('Open device console') ])
+						: this.link(_('Open QModem'), [ 'admin', 'modem', 'qmodem' ])
 			])
 		});
 	},
@@ -1139,6 +1314,7 @@ return view.extend({
 		const health = valueOf(data[9], {});
 		const devices = valueOf(data[10], []);
 		const storage = valueOf(data[11], { failed: true, usb: [], tf: [], mmc: false });
+		const wireless = valueOf(data[12], { failed: true, bands: [] });
 		const healthKnown = !failed(data[9]);
 		const wansFailed = failed(data[2]);
 		const clientsFailed = failed(data[3]) && failed(data[4]);
@@ -1147,7 +1323,7 @@ return view.extend({
 		const clients = this.collectClients(leases, hints, lan);
 
 		return E('div', { 'class': 'cpe-dashboard' }, [
-			this.renderNetworkOverview(board, wans, mwan, clients, health, healthKnown, wansFailed),
+			this.renderNetworkOverview(board, wans, mwan, clients, health, healthKnown, wansFailed, wireless),
 			systemFailed
 				? this.errorCard(_('Router'), 'router', 'cpe-card--system', _('Unable to load system information.'))
 				: this.renderSystem(board, system),

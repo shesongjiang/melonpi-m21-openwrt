@@ -16,7 +16,7 @@
 		"order": 1,
 		"action": {
 			"type": "view",
-			"path": "cpe/dashboard_network"
+			"path": "cpe/overview"
 		}
 	}
 }

@@ -31,6 +31,124 @@ call)
   printf '%s:%s' "$(cat "$p/../idVendor")" "$(cat "$p/../idProduct")"
  }
 
+ # 网卡对应的 USB 描述符字段（product / manufacturer 等），取不到返回空。
+ usb_desc() {
+  p=$(readlink -f "/sys/class/net/$1/device" 2>/dev/null) || return 1
+  [ -n "$p" ] && [ -r "$p/../$2" ] || return 1
+  cat "$p/../$2" 2>/dev/null
+ }
+
+ # 华为 HiLink 的 /api/* 返回 XML，取第一个同名标签的内容；取不到返回空。
+ xml_val() {
+  printf '%s' "$1" | sed -n "s:.*<$2>\([^<]*\)</$2>.*:\1:p" | head -n1 | tr -d '\r'
+ }
+
+ # 华为随行 WiFi（HiLink，USB 12d1:* CDC Ethernet，例如 E6898-886 的 12d1:14db）。
+ # 型号和参数全部来自设备自己对外的 HiLink HTTP API（地址就是 DHCP 网关），
+ # 取不到的字段留空，绝不填猜测值；型号优先 DeviceName，其次 USB 描述符的 product。
+ # 华为随行 WiFi X（HiLink，USB 12d1:* CDC/RNDIS 网络共享）。
+ # 这台设备**不支持 USB AT**：这里只按 USB 网卡 + 设备自带的 HTTP 接口工作，
+ # 不碰 AT/串口/QMI，也不做模式切换。型号行固定显示「华为随身WiFi X」，
+ # 设备能报的具体型号/硬件/软件版本作为附加字段，取不到的留空。
+ hilink_json() { # <接口名> <网卡> <VID:PID> <网关，可为空> [USB product 覆盖]
+  hname=$1; hdev=$2; hids=$3; hgw=$4
+  hproduct=$(usb_desc "$hdev" product)
+  [ -n "$5" ] && hproduct=$5
+  hmodel=''; himei=''; himsi=''; hiccid=''; hop=''; hshort=''
+  hsim='UNKNOWN'; hconn='unknown'; hradio=''; hband=''
+  hrsrp=''; hsinr=''; hrsrq=''; hhw=''; hsw=''
+  if [ -n "$hgw" ]; then
+   hinfo=$(http_get "http://$hgw/api/device/information")
+   hmon=$(http_get "http://$hgw/api/monitoring/status")
+   hsig=$(http_get "http://$hgw/api/device/signal")
+   hplmn=$(http_get "http://$hgw/api/net/current-plmn")
+   hpin=$(http_get "http://$hgw/api/pin/status")
+   hmodel=$(xml_val "$hinfo" DeviceName)
+   himei=$(xml_val "$hinfo" Imei)
+   himsi=$(xml_val "$hinfo" Imsi)
+   hiccid=$(xml_val "$hinfo" Iccid)
+   hhw=$(xml_val "$hinfo" HardwareVersion)
+   hsw=$(xml_val "$hinfo" SoftwareVersion)
+   hop=$(xml_val "$hplmn" FullName)
+   hshort=$(xml_val "$hplmn" ShortName)
+   # CurrentNetworkType：部分固件给文本（LTE/NR），多数给数字代码，只翻译确知的代码，
+   # 其余留空，避免把代码当制式显示。
+   htype=$(xml_val "$hmon" CurrentNetworkType)
+   case "$htype" in
+    ''|*[!0-9]*) hradio=$htype ;;
+    1|2|3) hradio='GSM' ;;
+    4|5|6|7|9|14|15|16|17|20|21|22|23) hradio='UMTS' ;;
+    8|18) hradio='TD-SCDMA' ;;
+    10|11|12|13) hradio='CDMA' ;;
+    19|24) hradio='LTE' ;;
+    *) hradio='' ;;
+   esac
+   hband=$(xml_val "$hsig" band | tr -d ' ')
+   case "$hband" in
+    ''|*[!0-9]*) ;;
+    *) hband="B$hband" ;;
+   esac
+   [ -n "$hradio" ] && [ -n "$hband" ] && hradio="$hradio ($hband)"
+   hrsrp=$(xml_val "$hsig" rsrp | tr -cd '0-9.-')
+   hsinr=$(xml_val "$hsig" sinr | tr -cd '0-9.-')
+   hrsrq=$(xml_val "$hsig" rsrq | tr -cd '0-9.-')
+   case "$hrsrp" in ''|.|-|*[!0-9.-]*) hrsrp='';; esac
+   case "$hsinr" in ''|.|-|*[!0-9.-]*) hsinr='';; esac
+   case "$hrsrq" in ''|.|-|*[!0-9.-]*) hrsrq='';; esac
+   case "$(xml_val "$hmon" ConnectionStatus)" in
+    901) hconn='connected' ;;
+    902) hconn='disconnected' ;;
+   esac
+   # SIM：有 IMSI 就一定是已识别的好卡；否则只在能明确判定时给结论。
+   if [ -n "$himsi" ]; then
+    hsim='READY'
+   else
+    case "$(xml_val "$hpin" SimState)" in
+     1) hsim='READY' ;;
+     0) hsim='ABSENT' ;;
+     *) hsim='UNKNOWN' ;;
+    esac
+   fi
+  fi
+  jq -nc \
+   --arg section "$hname" --arg device "$hdev" --arg ids "$hids" --arg gw "$hgw" \
+   --arg model "$hmodel" --arg product "$hproduct" \
+   --arg imei "$himei" --arg imsi "$himsi" --arg iccid "$hiccid" \
+   --arg operator "$hop" --arg short "$hshort" \
+   --arg sim "$hsim" --arg conn "$hconn" --arg radio "$hradio" --arg band "$hband" \
+   --arg rsrp "$hrsrp" --arg sinr "$hsinr" --arg rsrq "$hrsrq" \
+   --arg hw "$hhw" --arg sw "$hsw" '
+   (($rsrp | tonumber?) // null) as $dbm |
+   {
+    present: true,
+    hilink: true,
+    section: $section,
+    interface: $section,
+    device: $device,
+    usb_id: $ids,
+    model: "华为随身WiFi X",
+    manufacturer: "HUAWEI",
+    device_model: (if $model != "" then $model else $product end),
+    imei: $imei,
+    imsi: $imsi,
+    iccid: $iccid,
+    operator: (if $operator != "" then $operator else $short end),
+    sim_status: $sim,
+    connection: $conn,
+    gateway: $gw,
+    radio: $radio,
+    band: $band,
+    rsrp: $dbm,
+    sinr: (($sinr | tonumber?) // null),
+    rsrq: (($rsrq | tonumber?) // null),
+    hardware: $hw,
+    firmware: $sw,
+    nr_signal: (if $dbm != null and ($radio | test("NR|5G"; "i")) then $dbm else null end),
+    lte_signal: (if $dbm != null and (($radio | test("NR|5G"; "i")) | not) then $dbm else null end),
+    signal_valid: ($dbm != null)
+   }'
+ }
+
  # A modem is any qmodem "modem-device" section. Nothing here is model specific:
  # the section name is the logical network, "network" is its data device, and all
  # model/SIM/radio/signal values come from the qmodem ubus API.
@@ -38,6 +156,9 @@ call)
   device=$(uci -q get "qmodem.$section.network")
   state=$(uci -q get "qmodem.$section.state")
   path=$(uci -q get "qmodem.$section.path")
+  # 华为随行 WiFi（12d1）只做 USB 网络共享、不支持 AT：qmodem 即使给它建了段也不采纳，
+  # 交给下面的华为独立分支，避免和 RM500U 的 qmodem 路径混在一起。
+  case "$(usb_ids "$device" 2>/dev/null)" in 12d1:*) continue;; esac
   if [ -n "$device" ]; then
    modem_interfaces=$(printf '%s' "$modem_interfaces" | jq -c --arg i "$section" --arg d "$device" --arg p "$path" --arg s "$state" '. + [{interface:$i,device:$d,path:$p,state:$s}]')
   fi
@@ -94,18 +215,31 @@ call)
   fi
  done
 
- # 通信壳识别：qmodem 没有可用模组时，再看 USB 上是不是 UDX710 通信壳
- # （仅认 1782:4038 的 RNDIS 数据口）。壳自己拨号，状态从壳内置的 HTTP API 读，
- # 网关从接口状态里动态取，不写死任何地址；型号统一显示为「通信壳」。
+ # USB 上联设备识别：qmodem 没有可用模组时，按网卡所属 USB 设备区分
+ #   1782:4038 通信壳（Unisoc UDX710 RNDIS）：壳自己拨号，状态从壳内置的 HTTP API 读，
+ #             网关从接口状态里动态取，不写死任何地址；型号统一显示为「通信壳」；
+ #   12d1:*   华为随行 WiFi（HiLink CDC Ethernet）：型号/参数取自设备自己的 HiLink API。
  if [ "$have_cellular" = 0 ]; then
   for name in $(ubus call network.interface dump | jq -r '.interface[] | select(.interface!="lan" and .interface!="loopback" and .up==true) | .interface'); do
    case "$name" in *[!a-zA-Z0-9_.-]*) continue;; esac
    st=$(ubus call "network.interface.$name" status 2>/dev/null)
    dev=$(printf '%s' "$st" | jq -r '.l3_device // empty' 2>/dev/null)
    case "$dev" in ''|*[!a-zA-Z0-9_.:-]*) continue;; esac
-   [ "$(usb_ids "$dev")" = "1782:4038" ] || continue
+   ids=$(usb_ids "$dev") || continue
    gw=$(printf '%s' "$st" | jq -r '[.route[]? | select(.target=="0.0.0.0" and .mask==0) | .nexthop][0] // empty' 2>/dev/null)
-   case "$gw" in ''|*[!0-9.]*) continue;; esac
+   case "$gw" in *[!0-9.]*) gw='';; esac
+   case "$ids" in
+   12d1:*)
+    # 华为：没有默认路由（DHCP 还没完成）时仍要显示型号，参数留空。
+    cellular=$(hilink_json "$name" "$dev" "$ids" "$gw") || continue
+    case "$cellular" in \{*) ;; *) continue;; esac
+    have_cellular=1
+    break
+    ;;
+   1782:4038) ;;
+   *) continue ;;
+   esac
+   [ -n "$gw" ] || continue
    http_get "http://$gw/api/health" | grep -q '"status"[[:space:]]*:[[:space:]]*"ok"' || continue
    sim=$(http_get "http://$gw/api/sim"); case "$sim" in \{*) ;; *) sim='{}';; esac
    net=$(http_get "http://$gw/api/network"); case "$net" in \{*) ;; *) net='{}';; esac
@@ -120,7 +254,7 @@ call)
     --argjson sim "$sim" --argjson net "$net" --argjson cells "$cells" '
     ([($cells.data.cells // [])[] | select(.is_serving == true)][0] // {}) as $cell |
     (($cell.rsrp // "") | tostring | tonumber? // null) as $raw |
-    (if $raw == null then null else (($raw / 100 * 100 | round) / 100) end) as $rsrp |
+    (if $raw == null then null else (($raw * 100 | round) / 100) end) as $rsrp |
     ($cell.band // "") as $band |
     (($cell.tech // "") | ascii_downcase) as $tech |
     {
@@ -151,6 +285,22 @@ call)
   done
  fi
 
+ # 华为随行 WiFi 会周期重枚举（约 39.5 s 一轮，zero-CD / cdc_ether / rndis_host 轮换），
+ # 某些时刻没有可用网卡。这时只要 USB 上还有 12d1 设备，就把型号先显示出来，
+ # 其余参数留空（不沿用上一轮的旧值，避免报错值）。
+ if [ "$have_cellular" = 0 ]; then
+  for d in /sys/bus/usb/devices/*/idVendor; do
+   [ "$(cat "$d" 2>/dev/null)" = "12d1" ] || continue
+   dev_dir=${d%idVendor}
+   pid=$(cat "$dev_dir/idProduct" 2>/dev/null)
+   product=$(cat "$dev_dir/product" 2>/dev/null)
+   cellular=$(hilink_json "" "" "12d1:$pid" "" "$product") || break
+   case "$cellular" in \{*) ;; *) break;; esac
+   have_cellular=1
+   break
+  done
+ fi
+
  interfaces='{}'
  for name in $(ubus call network.interface dump | jq -r '.interface[] | select(.interface!="lan" and .interface!="loopback" and .up==true) | select(any(.route[]?; (.target=="0.0.0.0" or .target=="::") and .mask==0)) | .interface'); do
   case "$name" in *[!a-zA-Z0-9_.-]*) continue;; esac
@@ -173,8 +323,8 @@ call)
   interfaces=$(printf '%s' "$interfaces" | jq -c --arg name "$name" --arg device "$device" --argjson internet "$internet" '. + {($name):{device:$device,internet:$internet}}')
  done
 
- # 壳模式：注册成功但数据面不通时不能报“已连接”，信号/运营商照样保留。
- if [ "$have_cellular" = 1 ] && [ "$(printf '%s' "$cellular" | jq -r '.shell // false')" = "true" ]; then
+ # 壳/华为模式：设备自称已连接但数据面不通时不能报“已连接”，信号/运营商照样保留。
+ if [ "$have_cellular" = 1 ] && [ "$(printf '%s' "$cellular" | jq -r '(.shell // false) or (.hilink // false)')" = "true" ]; then
   sdev=$(printf '%s' "$cellular" | jq -r '.device // empty')
   sok=$(printf '%s' "$interfaces" | jq -r --arg d "$sdev" '[.[] | select(.device==$d) | .internet] | first // false')
   [ "$sok" = "true" ] || cellular=$(printf '%s' "$cellular" | jq -c 'if .connection == "connected" then .connection = "disconnected" else . end')

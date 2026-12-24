@@ -250,6 +250,39 @@ msgstr "通信壳在线"
 msgid "Open shell console"
 msgstr "打开通信壳后台"
 
+msgid "Open device console"
+msgstr "打开设备后台"
+
+msgid "Status unknown"
+msgstr "状态未知"
+
+msgid "Manufacturer"
+msgstr "制造商"
+
+msgid "IMEI"
+msgstr "IMEI"
+
+msgid "ICCID"
+msgstr "ICCID"
+
+msgid "SINR"
+msgstr "信噪比"
+
+msgid "Upstream gateway"
+msgstr "上游网关"
+
+msgid "USB ID"
+msgstr "USB 标识"
+
+msgid "Device model"
+msgstr "设备型号"
+
+msgid "Hardware version"
+msgstr "硬件版本"
+
+msgid "Firmware version"
+msgstr "固件版本"
+
 msgid "Not connected"
 msgstr "未连接"
 

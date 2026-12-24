@@ -128,19 +128,29 @@ cd melonpi-m21-openwrt
 
 ## 预编译固件
 
-最新版本：`v1.7.1-20261215`（通信壳 USB 上行 + overlay 首启自愈 + 镜像体积收敛 + 壳状态显示修正）
+最新版本：`v1.8.2-20261225`（华为随行 WiFi X USB 上行 + xHCI USB2 端口恢复 + 蜂窝卡片型号/参数）
 
 | 文件 | 大小 | SHA-256 |
 |---|---|---|
-| `immortalwrt-ramips-mt7621-melonpi-m21-squashfs-sysupgrade.bin` | 15,925,788 字节（约 15.19 MiB） | `6eea2537585e6934a4deec8af651f5eb23e88d9adaf9cf683845b9e0b77fe5f8` |
+| `immortalwrt-ramips-mt7621-melonpi-m21-squashfs-sysupgrade.bin` | 16,056,860 字节（约 15.31 MiB） | `892c1e54211eefddd861f0b9611ab34f7de736b13f9e098069c94c791d60cfe3` |
 
-- 镜像上限：rootfs_data 起点 `0xF90000` = 16,318,464 字节，本镜像余量 392,676 字节（约 383.5 KiB）
+- 镜像上限：rootfs_data 起点 `0xF90000` = 16,318,464 字节，本镜像余量 261,604 字节（约 255.5 KiB）
 - 内核：`6.18.60~cbfbdaf4542642d3afbc7d77f8147cb0-r1`（与 v1.1.0–v1.6.3 相同；`400-spi-nor-read-unique-id.patch` 为内核源码补丁，不改变内核包版本字符串）
 - metadata：`new_supported_devices = ["melonpi,m21"]`、`board = "melonpi,m21"`，设备上 `sysupgrade -T` 可通过
 - 镜像内含：`luci-theme-cpe`、`luci-app-cpe-panel`、`mwan3`、`qmodem` + `luci-app-qmodem-next`、`kmod-qmi_wwan_f/q/s`、`kmod-mmc-mtk`、`kmod-usb3`；不含 wpad/hostapd/kmod-mt76/kmod-mac80211
 - USB 存储：`kmod-usb-storage`、`kmod-usb-storage-uas`、`kmod-scsi-core`、`kmod-fs-vfat`、`kmod-fs-exfat`、`kmod-nls-cp437`（依赖 `kmod-nls-iso8859-1`），支持 **FAT32 / exFAT / ext4**，**NTFS 不支持**
 - TF 卡：`kmod-mmc-mtk` 驱动，1-bit 总线；CD 接 MT7621 G3（ND_CLE / GPIO43，SD 模式下为 SD_CD），FAT32 读写实测通过（1-bit 50 MHz 顺序读写约 5.3 / 5.7 MB/s）
 - 默认 LAN：`192.168.22.1/24`，DHCP 池 `192.168.22.100–200`
+
+### 本版变更（v1.8.2）
+
+- **华为随行 WiFi X（USB `12d1:*`，HiLink CDC/RNDIS 网络共享）上行**：板级 `melonpi-usbwan` 新增独立分支，按实际网卡名建立/校正 `network.WANusb`（`dhcp`、`metric=20`、`defaultroute=1`、标记 `melonpi_huawei=1`），并加入 wan zone；**不做任何 AT/串口/QMI/模式切换探测**，也不依赖 qmodem；通信壳 `2_1/2_1v6` 与 qmodem（RM500U）路径不变。
+- **容忍设备自身周期复位**：现场串口观测到该设备约每 39.5 s 重枚举一次（zero-CD / cdc_ether / rndis_host 轮换）。上行脚本要求网卡名连续采样一致才动手、`network reload` 限速 30 s、接口已 up 不再 ifup、设备整体消失 90 s 后才延迟清理。
+- **xHCI USB2 端口 Compliance Mode 恢复**：新增 `usr/sbin/melonpi-usbport`、`etc/hotplug.d/usb/20-melonpi-usbport`、`etc/init.d/melonpi-usbport`（`S95`）。对没有子设备的端口尝试 VBUS 复位；本板无 per-port 电源开关时回退 `xhci-mtk` unbind/bind 10 秒（每启动一次、每次启动最多主动 5 次），对应《USB 诊断报告-华为随行WiFiX》中的端口卡死根因。
+- **面板蜂窝卡片**：华为分支型号固定「华为随身WiFi X」、制造商 `HUAWEI`；附加「设备型号 / 硬件版本 / 固件版本 / IMEI / ICCID / 信噪比 / 上游网关 / USB 标识」，参数取自设备自带的 HiLink HTTP 接口，取不到留空；qmodem 循环显式跳过 `12d1`，避免与 RM500U 路径混淆；修正通信壳 rsrp 换算（原 −101.29 会被算成 −1.01）。
+- **验收**：
+  - 已实测（v1.8.1 → v1.8.2，保留配置 `sysupgrade` 两次）：正常进入系统；`br-lan` = 192.168.22.1/24；PC 取得 22 段租约；LuCI 静态资源与首页 HTTP 200；`ubus call cpe_network status` 返回正常 JSON；`dmesg` 无 oops/BUG/Call Trace；`logread` 出现 `melonpi-usbport: no per-port power switch, use controller rebind if needed`（开机钩子生效）。
+  - **未实机验证**：华为随行 WiFi X 路径（桩测试通过：型号/运营商/制式/频段/RSRP/SINR/SIM/IMEI/网关，含无网关、API 无响应、无 SIM、qmodem 干扰等分支；**现场无该设备，未做真机拔插与上网验证**）；通信壳与 RM500U（现场均无设备）。
 
 ### 本版变更（v1.7.1，含 v1.7.0）
 
