@@ -356,7 +356,7 @@ return view.extend({
 	   and carrying its SSID plus the number of associated stations. */
 	loadWireless() {
 		return network.getWifiNetworks().then((wifis) => {
-			const accessPoints = (wifis || []).filter((wifi) => wifi.getMode() === 'ap');
+			const accessPoints = (wifis || []).filter((wifi) => wifi.getMode() === 'ap' && !wifi.isDisabled());
 
 			return Promise.all(accessPoints.map((wifi) => L.resolveDefault(wifi.getAssocList(), []).then(
 				(stations) => this.wifiBandEntry(wifi, stations),
@@ -897,7 +897,7 @@ return view.extend({
 
 		bands.forEach((item) => item.macs.forEach((mac) => wifiMacs.add(mac)));
 
-		const wifiNodes = wirelessFailed || !bands.length
+		const wifiNodes = wirelessFailed
 			? [ this.wifiClientNode(null) ]
 			: bands.map((item) => this.wifiClientNode(item));
 		const wiredCount = wirelessFailed

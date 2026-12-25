@@ -351,3 +351,36 @@ msgstr "外部接口"
 
 msgid "Version"
 msgstr "版本"
+
+msgid "Retry"
+msgstr "重试"
+
+msgid "Error"
+msgstr "错误"
+
+msgid "No link"
+msgstr "无连接"
+
+msgid "Updated"
+msgstr "已更新"
+
+msgid "Connectivity unknown"
+msgstr "连通性未知"
+
+msgid "Uplink information unavailable"
+msgstr "上行信息不可用"
+
+msgid "Unable to load client information."
+msgstr "无法加载客户端信息。"
+
+msgid "Unable to load interface status."
+msgstr "无法加载接口状态。"
+
+msgid "Unable to load modem status."
+msgstr "无法加载模组状态。"
+
+msgid "Unable to load system information."
+msgstr "无法加载系统信息。"
+
+msgid "Unable to read uplink information."
+msgstr "无法读取上行信息。"

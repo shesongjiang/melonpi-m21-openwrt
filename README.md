@@ -128,11 +128,11 @@ cd melonpi-m21-openwrt
 
 ## 预编译固件
 
-最新版本：`v1.8.2-20261225`（华为随行 WiFi X USB 上行 + xHCI USB2 端口恢复 + 蜂窝卡片型号/参数）
+最新版本：`v1.8.8-20261225`（华为随行 WiFi X USB 上行 + mwan3 上行注册/NAT 修复 + 内核 flock 互斥 + 蜂窝卡片型号/参数）
 
 | 文件 | 大小 | SHA-256 |
 |---|---|---|
-| `immortalwrt-ramips-mt7621-melonpi-m21-squashfs-sysupgrade.bin` | 16,056,860 字节（约 15.31 MiB） | `892c1e54211eefddd861f0b9611ab34f7de736b13f9e098069c94c791d60cfe3` |
+| `immortalwrt-ramips-mt7621-melonpi-m21-squashfs-sysupgrade.bin` | 16,056,860 字节（约 15.31 MiB） | `148ce14aa9124225f963f08aa6746dba61bc1dce7798182811479d2446d1b7a9` |
 
 - 镜像上限：rootfs_data 起点 `0xF90000` = 16,318,464 字节，本镜像余量 261,604 字节（约 255.5 KiB）
 - 内核：`6.18.60~cbfbdaf4542642d3afbc7d77f8147cb0-r1`（与 v1.1.0–v1.6.3 相同；`400-spi-nor-read-unique-id.patch` 为内核源码补丁，不改变内核包版本字符串）
@@ -141,6 +141,16 @@ cd melonpi-m21-openwrt
 - USB 存储：`kmod-usb-storage`、`kmod-usb-storage-uas`、`kmod-scsi-core`、`kmod-fs-vfat`、`kmod-fs-exfat`、`kmod-nls-cp437`（依赖 `kmod-nls-iso8859-1`），支持 **FAT32 / exFAT / ext4**，**NTFS 不支持**
 - TF 卡：`kmod-mmc-mtk` 驱动，1-bit 总线；CD 接 MT7621 G3（ND_CLE / GPIO43，SD 模式下为 SD_CD），FAT32 读写实测通过（1-bit 50 MHz 顺序读写约 5.3 / 5.7 MB/s）
 - 默认 LAN：`192.168.22.1/24`，DHCP 池 `192.168.22.100–200`
+
+### 本版变更（v1.8.8，含 v1.8.3–v1.8.7 的修复）
+
+- **USB 上行拿到 DHCP 但 LAN 上不了网（根因修复）**：mwan3 默认规则所用策略在没有在线成员时会把转发流量打上 `0x3e00` 标记，随即命中 `ip rule ... fwmark 0x3e00/0x3f00 unreachable`。`melonpi-usbwan` 现在把 `WANusb` / `2_1` 及其成员注册进 `default_rule_v4` / `default_rule_v6` 引用的策略（只动默认规则用到的策略），并把 `WANusb` / `2_1` / `2_1v6` 加入 wan 防火墙 zone；`fw4` 是一次性脚本，改为调用 `/etc/init.d/firewall reload`。
+- **互斥改用内核 `flock`**：`melonpi-usbwan` / `melonpi-usbport` 删除自研文件锁与 meta 锁（其 stale 回收存在 TOCTOU），改为 `exec 9>>锁文件` + `flock -x -n 9` 重试；进程被 kill / OOM / 掉电时由内核释放，抢不到锁的事件写入 pending 由持锁者退出时补跑；持锁期间派生的后台子进程显式关闭锁 fd。
+- **用户自建配置只尊重不改写**：`network.2_1` 没有 `melonpi_shell=1` 时只记日志；`ensure_mwan3` 清理反 family 成员前加了 ownership 判断，不会删掉用户自建的 `WANusb6` 成员。
+- **`melonpi-usbport`**：控制器 `bind` 连续失败后，由持有 `$REBOUND.retry` flock 的后台子进程延迟重试（最多 5 次 × 20 s）；`rebind_once` 入口用 flock 试探，避免控制器未绑定期间重复 unbind。
+- **面板**：蜂窝卡片型号行固定显示「华为随身WiFi X」、厂商 HUAWEI，并展示设备自报的型号/硬件/固件/IMEI/ICCID/制式/信号/网关；`cellular` 数据异常时仍走华为兜底，取不到的字段留空。
+- **现场验证**：用户现场确认华为随行 WiFi X 上行正常。
+- **台架验证（本版镜像，保留配置 sysupgrade）**：正常启动、`/overlay` 与 `/tmp` 正常、`dmesg` 无 oops/BUG/Call Trace、`br-lan 192.168.22.1/24`、ping 通、LuCI 首页返回 403（未登录的正常拒绝）、`ubus call cpe_network status` 返回合法 JSON。台架无 USB 模组在位，故 USB 识别/DHCP/mwan3 上线与蜂窝卡片实机显示以现场验证为准。
 
 ### 本版变更（v1.8.2）
 

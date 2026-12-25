@@ -39,8 +39,18 @@ call)
  }
 
  # 华为 HiLink 的 /api/* 返回 XML，取第一个同名标签的内容；取不到返回空。
+ # 先压成单行，再用 awk 从左到右匹配第一个 <tag ...>value</tag>（sed 的 .* 贪婪会取最后一个）。
  xml_val() {
-  printf '%s' "$1" | sed -n "s:.*<$2>\([^<]*\)</$2>.*:\1:p" | head -n1 | tr -d '\r'
+  printf '%s' "$1" | tr -d '\r' | tr '\n\t' '  ' |
+   awk -v t="$2" '{
+     if (match($0, "<" t "([^>]*)>[^<]*</" t ">")) {
+       s = substr($0, RSTART, RLENGTH)
+       sub("^<" t "[^>]*>", "", s)
+       sub("</" t ">$", "", s)
+       print s
+       exit
+     }
+   }'
  }
 
  # 华为随行 WiFi（HiLink，USB 12d1:* CDC Ethernet，例如 E6898-886 的 12d1:14db）。
@@ -154,6 +164,8 @@ call)
  # model/SIM/radio/signal values come from the qmodem ubus API.
  for section in $(uci -q show qmodem | sed -n 's/^qmodem\.\([^.=]*\)=modem-device$/\1/p'); do
   device=$(uci -q get "qmodem.$section.network")
+  # qmodem 可能把多个网卡名用空格拼在一起，只取第一个用于 USB 标识/面板展示
+  device=${device%% *}
   state=$(uci -q get "qmodem.$section.state")
   path=$(uci -q get "qmodem.$section.path")
   # 华为随行 WiFi（12d1）只做 USB 网络共享、不支持 AT：qmodem 即使给它建了段也不采纳，
@@ -179,38 +191,43 @@ call)
     --arg section "$section" --arg device "$device" \
     --arg conn "$conn" --arg model "$model" \
     --arg radio_extra "$radio_extra" --arg band "$band" '
-    ($kv["RSRP"] // $kv["rsrp"] // "" | tostring | tonumber? // null) as $rsrp |
-    ($kv["Network Type"] // $kv["network_type"] // $radio_extra // "") as $radio |
+    ((if ($kv["RSRP"] // "") != "" then $kv["RSRP"] else ($kv["rsrp"] // "") end) | tostring | tonumber? // null) as $rsrp |
+    (if ($kv["Network Type"] // "") != "" then $kv["Network Type"] elif ($kv["network_type"] // "") != "" then $kv["network_type"] else $radio_extra end) as $radio |
     {
      present: true,
      section: $section,
      interface: $section,
      device: $device,
-     model: ($kv["Name"] // $kv["name"] // ($model | ascii_upcase) // ""),
-     manufacturer: ($kv["manufacturer"] // $kv["Manufacturer"] // ""),
-     sim_status: ($kv["SIM Status"] // $kv["sim_status"] // ""),
-     operator: ($kv["ISP"] // $kv["operator"] // ""),
+     model: (if ($kv["Name"] // "") != "" then $kv["Name"] elif ($kv["name"] // "") != "" then $kv["name"] elif ($model // "") != "" then ($model | ascii_upcase) else "" end),
+     manufacturer: (if ($kv["manufacturer"] // "") != "" then $kv["manufacturer"] else ($kv["Manufacturer"] // "") end),
+     sim_status: (if ($kv["SIM Status"] // "") != "" then $kv["SIM Status"] else ($kv["sim_status"] // "") end),
+     operator: (if ($kv["ISP"] // "") != "" then $kv["ISP"] else ($kv["operator"] // "") end),
      connection: (if (($conn | ascii_downcase) == "yes" or ($conn | ascii_downcase) == "true" or ($conn | ascii_downcase) == "connected") then "connected" else "disconnected" end),
      radio: $radio,
      band: $band,
-     imei: ($kv["IMEI"] // $kv["imei"] // ""),
+     imei: (if ($kv["IMEI"] // "") != "" then $kv["IMEI"] else ($kv["imei"] // "") end),
      rsrp: $rsrp,
      nr_signal: (if $rsrp != null and ($radio | test("NR|5G"; "i")) then $rsrp else null end),
      lte_signal: (if $rsrp != null and (($radio | test("NR|5G"; "i")) | not) then $rsrp else null end),
      signal_valid: ($rsrp != null)
     }')
-   have_cellular=1
+   # 只有构造出的对象是合法 JSON 才算拿到模组信息；
+   # 否则保持 have_cellular=0，后面还有壳/华为兜底和最终降级。
+   printf '%s' "$cellular" | jq -e . >/dev/null 2>&1 && have_cellular=1
   elif [ -r /usr/share/qmodem/tricascade-device.sh ] && [ -r /usr/share/qmodem/tricascade-api.sh ]; then
    . /usr/share/qmodem/tricascade-device.sh
    if tricascade_device "$path"; then
     data=$(/usr/share/qmodem/tricascade-api.sh "$section" status)
     model=$(uci -q get "qmodem.$section.name")
-    cellular=$(printf '%s' "$data" | jq -c \
-     --arg section "$section" --arg device "$device" --arg model "$model" '
-     {present:true,section:$section,interface:$section,device:$device,
-      model:($model | ascii_upcase),sim_status,connection,radio,
-      signal_valid,lte_signal,nr_signal}')
-    have_cellular=1
+    # 先校验 data 是合法 JSON，否则 cellular 会留空、最终 --argjson 失败
+    if printf '%s' "$data" | jq -e . >/dev/null 2>&1; then
+     cellular=$(printf '%s' "$data" | jq -c \
+      --arg section "$section" --arg device "$device" --arg model "$model" '
+      {present:true,section:$section,interface:$section,device:$device,
+       model:($model | ascii_upcase),sim_status,connection,radio,
+       signal_valid,lte_signal,nr_signal}')
+     case "$cellular" in \{*) have_cellular=1 ;; esac
+    fi
    fi
   fi
  done
@@ -241,9 +258,9 @@ call)
    esac
    [ -n "$gw" ] || continue
    http_get "http://$gw/api/health" | grep -q '"status"[[:space:]]*:[[:space:]]*"ok"' || continue
-   sim=$(http_get "http://$gw/api/sim"); case "$sim" in \{*) ;; *) sim='{}';; esac
-   net=$(http_get "http://$gw/api/network"); case "$net" in \{*) ;; *) net='{}';; esac
-   cells=$(http_get "http://$gw/api/cells"); case "$cells" in \{*) ;; *) cells='{}';; esac
+   sim=$(http_get "http://$gw/api/sim"); printf '%s' "$sim" | jq -e . >/dev/null 2>&1 || sim='{}'
+   net=$(http_get "http://$gw/api/network"); printf '%s' "$net" | jq -e . >/dev/null 2>&1 || net='{}'
+   cells=$(http_get "http://$gw/api/cells"); printf '%s' "$cells" | jq -e . >/dev/null 2>&1 || cells='{}'
    # 壳内部 ofono 异常时 API 会返回 {"status":"error"}：此时只能确认壳在线，
    # SIM/注册状态是“读不到”，不能当成未插卡或未连接。
    sim_ok=$(printf '%s' "$sim" | jq -r 'if .status == "ok" then 1 else 0 end' 2>/dev/null)
@@ -280,7 +297,8 @@ call)
      lte_signal: (if $rsrp != null and $tech != "nr" then $rsrp else null end),
      signal_valid: ($rsrp != null)
     }')
-   have_cellular=1
+   # 构造失败（坏 JSON 等）时不能置位，否则会跳过下面的华为兜底
+   printf '%s' "$cellular" | jq -e . >/dev/null 2>&1 && have_cellular=1
    break
   done
  fi
@@ -330,7 +348,16 @@ call)
   [ "$sok" = "true" ] || cellular=$(printf '%s' "$cellular" | jq -c 'if .connection == "connected" then .connection = "disconnected" else . end')
  fi
 
- jq -nc --argjson interfaces "$interfaces" --argjson cellular "$cellular" --argjson modems "$modem_interfaces" --argjson now "$now" '{interfaces:$interfaces,cellular:$cellular,modemInterfaces:$modems,checked_at:$now,internet:any($interfaces[]; .internet==true)}' > "$cache.new" || exit 1
+ # 任何一条设备 API 返回坏 JSON 时，cellular 可能不是合法 JSON：
+ # 这里兜底降级为空对象而不是让整个 state 接口失败。
+ if ! printf '%s' "$cellular" | jq -e . >/dev/null 2>&1; then
+  cellular='{}'
+  have_cellular=0
+ fi
+
+ if ! jq -nc --argjson interfaces "$interfaces" --argjson cellular "$cellular" --argjson modems "$modem_interfaces" --argjson now "$now" '{interfaces:$interfaces,cellular:$cellular,modemInterfaces:$modems,checked_at:$now,internet:any($interfaces[]; .internet==true)}' > "$cache.new"; then
+  jq -nc --argjson now "$now" '{interfaces:{},cellular:{},modemInterfaces:[],checked_at:$now,internet:false}' > "$cache.new"
+ fi
  mv "$cache.new" "$cache"
  cat "$cache"
  ;;
